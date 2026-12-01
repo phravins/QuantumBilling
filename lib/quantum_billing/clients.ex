@@ -195,6 +195,7 @@ defmodule QuantumBilling.Clients do
       do: projected > limit
 
   def over_credit_limit?(_client, _projected), do: false
+
   @doc "Fetches a non-binned client. Raises if missing."
   def get_client!(id), do: Repo.get!(Client.kept(), id)
 

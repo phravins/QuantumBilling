@@ -2,6 +2,7 @@ defmodule QuantumBilling.ClientsTest do
   use QuantumBilling.DataCase, async: true
 
   alias QuantumBilling.Clients
+  alias QuantumBilling.Clients.Client
 
   # A minimally valid client. Individual tests override just the field under
   # test, so a failure points at one rule rather than a wall of attributes.
@@ -363,6 +364,25 @@ defmodule QuantumBilling.ClientsTest do
       {:ok, _second} = Clients.create_client(attrs(%{"name" => "Acme Traders"}))
 
       assert Clients.get_client_by_name("Acme Traders").id == first.id
+    end
+  end
+
+  describe "over_credit_limit?/2" do
+    test "returns false below the limit" do
+      refute Clients.over_credit_limit?(%Client{credit_limit: 10_000}, 9_999)
+    end
+
+    test "returns false exactly at the limit" do
+      refute Clients.over_credit_limit?(%Client{credit_limit: 10_000}, 10_000)
+    end
+
+    test "returns true above the limit" do
+      assert Clients.over_credit_limit?(%Client{credit_limit: 10_000}, 10_001)
+    end
+
+    test "returns false when the limit is nil or zero" do
+      refute Clients.over_credit_limit?(%Client{credit_limit: nil}, 10_001)
+      refute Clients.over_credit_limit?(%Client{credit_limit: 0}, 10_001)
     end
   end
 end
