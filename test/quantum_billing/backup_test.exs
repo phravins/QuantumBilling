@@ -66,7 +66,7 @@ defmodule QuantumBilling.BackupTest do
       json = Backup.export_json()
       data = Jason.decode!(json)
 
-      assert data["version"] == "3.3"
+      assert data["version"] == "3.4"
       assert [%{"name" => "Acme Corp"}] = data["clients"]
       assert [%{"invoice_number" => number}] = data["invoices"]
       assert is_binary(number)
@@ -163,6 +163,62 @@ defmodule QuantumBilling.BackupTest do
       assert fresh.id > binned.id
     end
 
+    test "brings back e-way bill extensions and transport documents" do
+      invoice = invoice_fixture(client_fixture())
+
+      {:ok, bill} =
+        EWayBills.generate_e_way_bill(invoice, %{
+          "distance_km" => "300",
+          "mode_of_transport" => "Rail",
+          "transport_document_number" => "RR4455",
+          "transport_document_date" => "2026-03-02"
+        })
+
+      soon = NaiveDateTime.utc_now() |> NaiveDateTime.add(3600) |> NaiveDateTime.truncate(:second)
+      bill = bill |> Ecto.Changeset.change(valid_until: soon) |> Repo.update!()
+
+      {:ok, extended} =
+        EWayBills.extend_validity(bill, %{
+          "reason" => "Transshipment",
+          "remarks" => "Wagon change at Itarsi",
+          "from_place" => "Itarsi",
+          "from_state" => "Madhya Pradesh (23)",
+          "from_pincode" => "461111",
+          "remaining_distance_km" => "200",
+          "consignment_status" => "In Movement",
+          "mode_of_transport" => "Rail",
+          "transport_document_number" => "RR4456",
+          "transport_document_date" => "2026-03-03"
+        })
+
+      json = Backup.export_json()
+
+      assert {:ok, %{e_way_bill_extensions: 1}} = Backup.restore_json(json)
+
+      restored = EWayBills.get_e_way_bill(bill.id)
+      assert restored.transport_document_number == "RR4456"
+      assert restored.valid_until == extended.valid_until
+      assert [%{reason: "Transshipment", previous_valid_until: ^soon}] = restored.extensions
+    end
+
+    test "a 3.3 file restores e-way bill expiry from IST to UTC" do
+      invoice = invoice_fixture(client_fixture())
+      {:ok, bill} = EWayBills.generate_e_way_bill(invoice, %{})
+
+      json =
+        Backup.export_json()
+        |> Jason.decode!()
+        |> Map.delete("e_way_bill_extensions")
+        |> Map.put("version", "3.3")
+        |> update_in(["e_way_bills", Access.all(), "valid_until"], fn _utc ->
+          "2026-11-25T23:59:59"
+        end)
+        |> Jason.encode!()
+
+      assert {:ok, %{e_way_bill_extensions: 0, e_way_bills: 1}} = Backup.restore_json(json)
+      assert EWayBills.get_e_way_bill(bill.id).valid_until == ~N[2026-11-25 18:29:59]
+    end
+
     test "a 3.2 file without quotations still restores" do
       client_fixture()
 
@@ -203,6 +259,114 @@ defmodule QuantumBilling.BackupTest do
 
       assert {:ok, %{design_assets: 1}} = Backup.restore_json(Jason.encode!(data))
       assert QuantumBilling.DesignAssets.recorded?(@asset)
+    end
+  end
+
+  describe "images uploaded in another business" do
+    @png Base.decode64!(
+           "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+         )
+
+    # Unique bytes, so this test's file is its own.
+    defp store_image do
+      source = Path.join(System.tmp_dir!(), "backup-#{System.unique_integer([:positive])}.png")
+      File.write!(source, @png <> :crypto.strong_rand_bytes(8))
+      {:ok, path} = QuantumBilling.Uploads.store(source, "image/png")
+      File.rm(source)
+      remove_upload_on_exit(path)
+      path
+    end
+
+    test "are copied for the business they are restored into" do
+      alias QuantumBilling.DesignAssets
+      alias QuantumBilling.Uploads
+      alias QuantumBillingWeb.InvoiceDoc.Layout
+
+      logo = store_image()
+      letterhead = store_image()
+
+      {:ok, _} =
+        Settings.update_section(
+          Settings.get_organization(),
+          %{"doc_logo_path" => logo},
+          :customization
+        )
+
+      :ok = DesignAssets.record(letterhead, "background")
+      template = Templates.ensure_default()
+
+      xml =
+        template
+        |> Templates.document_of()
+        |> Layout.put_background(letterhead)
+        |> Layout.to_xml()
+
+      template |> Ecto.Changeset.change(layout_xml: xml) |> Repo.update!()
+
+      json = Backup.export_json()
+
+      {:ok, other} =
+        QuantumBilling.Businesses.create(QuantumBilling.AccountsFixtures.owner_fixture(), %{
+          name: "Restored Firm"
+        })
+
+      {restored_logo, restored_letterhead} =
+        Repo.with_business(other, fn ->
+          assert {:ok, _counts} = Backup.restore_json(json)
+
+          restored_logo = Settings.get_organization().doc_logo_path
+          [%{path: restored_letterhead}] = Repo.all(DesignAssets.DesignAsset)
+          Enum.each([restored_logo, restored_letterhead], &remove_upload_on_exit/1)
+
+          for path <- [restored_logo, restored_letterhead] do
+            assert String.starts_with?(path, "/uploads/#{other.schema}-")
+          end
+
+          assert DesignAssets.owned?(restored_logo)
+          assert DesignAssets.owned?(restored_letterhead)
+
+          layouts =
+            Repo.all(from t in QuantumBilling.Templates.InvoiceTemplate, select: t.layout_xml)
+
+          assert Enum.any?(layouts, &(&1 =~ restored_letterhead))
+          refute Enum.any?(layouts, &(&1 =~ letterhead))
+
+          {restored_logo, restored_letterhead}
+        end)
+
+      # The first business removing its images leaves the restored business's.
+      assert :ok = Uploads.delete(logo)
+      assert :ok = Uploads.delete(letterhead)
+
+      for path <- [restored_logo, restored_letterhead] do
+        assert {:ok, _file, "image/png"} = Uploads.locate(Path.basename(path))
+      end
+    end
+
+    test "restored into the same business keep their paths" do
+      logo = store_image()
+
+      {:ok, _} =
+        Settings.update_section(
+          Settings.get_organization(),
+          %{"doc_logo_path" => logo},
+          :customization
+        )
+
+      assert {:ok, _counts} = Backup.restore_json(Backup.export_json())
+      assert Settings.get_organization().doc_logo_path == logo
+    end
+
+    test "missing on this server keep their paths" do
+      missing = "/uploads/biz_999-#{String.duplicate("ef", 16)}.png"
+
+      data =
+        Backup.export_json()
+        |> Jason.decode!()
+        |> Map.put("organization", %{"doc_logo_path" => missing})
+
+      assert {:ok, _counts} = Backup.restore_json(Jason.encode!(data))
+      assert Settings.get_organization().doc_logo_path == missing
     end
   end
 
@@ -633,7 +797,7 @@ defmodule QuantumBilling.BackupTest do
       assert bill.transporter_name == "Blue Dart"
       assert bill.status == "Active"
       assert bill.invoice_id == invoice.id
-      assert bill.valid_until == ~N[2026-03-03 00:00:00]
+      assert bill.valid_until == ~N[2026-03-02 18:30:00]
       # Nothing in a 2.0 file says how the bill was issued.
       assert bill.portal_mode == "demo"
     end
@@ -773,7 +937,7 @@ defmodule QuantumBilling.BackupTest do
 
       # Streamed: the download starts on the first chunk and is never held in memory whole.
       assert length(chunks) > 25
-      assert hd(chunks) =~ ~s("version":"3.3")
+      assert hd(chunks) =~ ~s("version":"3.4")
 
       document = chunks |> Enum.join() |> Jason.decode!()
       assert length(document["invoices"]) == 25

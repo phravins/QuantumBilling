@@ -38,6 +38,7 @@ defmodule QuantumBillingWeb.PublicQuotationLive do
         {:ok,
          socket
          |> assign(:page_title, "Quotation #{quotation.number}")
+         |> assign(:noindex, true)
          |> assign(:business, business)
          |> assign(:token, token)
          |> assign(:answer_error, nil)
@@ -116,7 +117,9 @@ defmodule QuantumBillingWeb.PublicQuotationLive do
               Quotation {@quotation.number}
             </h1>
             <p class="text-xs text-base-content/60 mt-0.5">
-              Dated {format_date(@quotation.quotation_date)} · Valid until {format_date(@quotation.valid_until)} · Total:
+              Dated {format_date(@quotation.quotation_date)} · Valid until {format_date(
+                @quotation.valid_until
+              )} · Total:
               <strong class="text-base-content">{money(@quotation.grand_total, @quotation.currency)}</strong>
             </p>
           </div>

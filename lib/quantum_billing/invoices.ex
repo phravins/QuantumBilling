@@ -12,6 +12,7 @@ defmodule QuantumBilling.Invoices do
   alias Ecto.Multi
   alias QuantumBilling.Audit
   alias QuantumBilling.Clients.Client
+  alias QuantumBilling.Compliance
   alias QuantumBilling.CreditNotes.CreditNote
   alias QuantumBilling.CustomFields
   alias QuantumBilling.Events
@@ -88,22 +89,20 @@ defmodule QuantumBilling.Invoices do
   @doc """
   Invoices that can still get an e-way bill, newest first.
 
-  Excludes cancelled invoices and those with a live bill. A cancelled bill
-  does not exclude its invoice (Rule 138(9)).
+  Excludes cancelled invoices and those with a live bill
+  (`EWayBills.live/1`). A cancelled bill (Rule 138(9)) or an expired one does
+  not exclude its invoice.
   """
   def awaiting_e_way_bill(limit \\ 50) do
+    live_bills =
+      QuantumBilling.EWayBills.EWayBill.kept()
+      |> QuantumBilling.EWayBills.live()
+      |> where([b], b.invoice_id == parent_as(:invoice).id)
+      |> select(1)
+
     Invoice.kept()
     |> where([i], i.status != "Cancelled")
-    |> where(
-      [i],
-      not exists(
-        from b in QuantumBilling.EWayBills.EWayBill,
-          where:
-            b.invoice_id == parent_as(:invoice).id and b.status != "Cancelled" and
-              is_nil(b.deleted_at),
-          select: 1
-      )
-    )
+    |> where([i], not exists(live_bills))
     |> from(as: :invoice)
     |> order_by([i], desc: i.invoice_date, desc: i.id)
     |> limit(^limit)
@@ -227,7 +226,7 @@ defmodule QuantumBilling.Invoices do
   end
 
   @doc "Totals for the invoices dated within `month`."
-  def month_totals(date \\ Date.utc_today()) do
+  def month_totals(date \\ Compliance.local_date()) do
     from = Date.beginning_of_month(date)
     to = Date.end_of_month(date)
 
@@ -270,7 +269,7 @@ defmodule QuantumBilling.Invoices do
 
   Months without invoices are included as zeros.
   """
-  def monthly_tax_split(count \\ 6, today \\ Date.utc_today()) do
+  def monthly_tax_split(count \\ 6, today \\ Compliance.local_date()) do
     first = today |> Date.beginning_of_month() |> shift_months(-(count - 1))
     last = Date.end_of_month(today)
 
@@ -535,6 +534,7 @@ defmodule QuantumBilling.Invoices do
         |> with_layout_snapshot(template, organization)
         |> Map.put(:default_currency, Organization.currency_code(locked))
         |> Map.merge(Organization.invoice_tax_snapshot(locked))
+        |> Map.merge(Organization.zatca_snapshot(locked))
         |> with_quotation(quotation)
 
       Invoice.changeset(%Invoice{}, attrs, trusted)
@@ -686,17 +686,25 @@ defmodule QuantumBilling.Invoices do
   @doc """
   Queues IRP registration for an invoice.
 
-  Returns `{:ok, :queued}`, `{:ok, :already_registered}` or `{:error, reason}`,
-  `:gst_only` for a VAT business or invoice. The status becomes
-  "Pending E-Invoice" until the job finishes.
+  Returns `{:ok, :queued}`, `{:ok, :already_registered}` or `{:error, reason}`:
+  `:gst_only` for a VAT business or invoice, and `{:einvoice_ineligible, message}`
+  for a buyer without a GSTIN. The status becomes "Pending E-Invoice" until the
+  job finishes.
   """
   def queue_einvoice(%Invoice{irn: irn}) when is_binary(irn) and irn != "" do
     {:ok, :already_registered}
   end
 
   def queue_einvoice(%Invoice{} = invoice) do
-    with :ok <- QuantumBilling.Tax.ensure_gst(invoice) do
+    with :ok <- QuantumBilling.Tax.ensure_gst(invoice),
+         true <- QuantumBilling.EInvoice.eligible?(invoice) do
       enqueue_einvoice(invoice)
+    else
+      false ->
+        {:error, {:einvoice_ineligible, QuantumBilling.EInvoice.not_applicable_message(invoice)}}
+
+      error ->
+        error
     end
   end
 
@@ -813,7 +821,9 @@ defmodule QuantumBilling.Invoices do
 
   Refused with `:already_cancelled`, `:paid` (needs a credit note), `:credited`
   (its credit notes already reverse it),
-  `:irn_registered` or `:live_e_way_bill`. `opts` carries audit fields.
+  `:irn_registered` or `:live_e_way_bill`. An expired or cancelled e-way
+  bill does not block it (`EWayBills.live_bill_for_invoice/1`). `opts` carries
+  audit fields.
 
   A Razorpay payment link is cancelled in the background
   (`QuantumBilling.Workers.PaymentLinkCancelWorker`), so an outage there does
@@ -865,9 +875,17 @@ defmodule QuantumBilling.Invoices do
         "Paid" -> Repo.rollback(:paid)
         "Credited" -> Repo.rollback(:credited)
         "Cancelled" -> Repo.rollback(:already_cancelled)
-        _open -> cancel_and_queue_link(invoice)
+        _open -> cancel_unless_billed(invoice)
       end
     end)
+  end
+
+  # Checked again under the invoice lock, which issuing an e-way bill takes
+  # too: a bill raised after `cancel_invoice/3`'s first check still blocks it.
+  defp cancel_unless_billed(invoice) do
+    if QuantumBilling.EWayBills.live_bill_for_invoice(invoice.id),
+      do: Repo.rollback(:live_e_way_bill),
+      else: cancel_and_queue_link(invoice)
   end
 
   defp cancel_and_queue_link(invoice) do
