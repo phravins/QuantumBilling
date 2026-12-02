@@ -62,6 +62,15 @@ defmodule QuantumBilling.Settings do
   """
   def update_section(%Organization{} = organization, attrs, section, opts \\ []) do
     changeset = organization |> change_organization(attrs, section) |> resolve_relay(section)
+    persist_section(changeset, section, opts)
+  end
+
+  @doc "Saves a validated logo path from the upload flow, or clears the logo."
+  def put_logo(%Organization{} = organization, path) do
+    persist_section(Organization.logo_changeset(organization, path), :customization, [])
+  end
+
+  defp persist_section(changeset, section, opts) do
     result = save(changeset, section)
 
     # Broadcast from the saving window, which has already re-rendered.
