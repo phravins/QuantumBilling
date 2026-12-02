@@ -331,6 +331,7 @@ defmodule QuantumBillingWeb.Router do
 
     live_session :current_user,
       on_mount: [{QuantumBillingWeb.UserAuth, :mount_current_scope}] do
+      live "/invitations/:token", InvitationLive, :show
       live "/users/register", UserLive.Registration, :new
       live "/users/log-in", UserLive.Login, :new
       live "/users/log-in/:token", UserLive.Confirmation, :new
@@ -357,8 +358,12 @@ defmodule QuantumBillingWeb.Router do
 
     match :*, "/*path", PageController, :not_found
   end
+<<<<<<< HEAD
+end
+=======
 
   defp put_public_invoice_noindex(conn, _opts) do
     Plug.Conn.put_resp_header(conn, "x-robots-tag", "noindex, nofollow")
   end
 end
+>>>>>>> main
