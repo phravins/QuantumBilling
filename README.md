@@ -111,6 +111,51 @@ Keep these in the host's secret manager or service environment, never in the rep
 
 ## Local development
 
+### Quick try with Docker
+
+For a local trial, use Docker with the Compose plugin, Git, and OpenSSL. Clone the repository in a Bash-compatible shell.
+
+```bash
+git clone https://github.com/phravins/QuantumBilling.git
+cd QuantumBilling
+```
+
+Generate `.env` once in the fresh checkout. Keep it for later starts so the database password and encryption keys stay the same.
+
+```bash
+(umask 077; set -o noclobber; cat > .env <<EOF
+DATABASE_USER=quantum
+DATABASE_PASSWORD=$(openssl rand -hex 24)
+SECRET_KEY_BASE=$(openssl rand -base64 48)
+TOTP_ENCRYPTION_KEY=$(openssl rand -base64 48)
+SECRETS_ENCRYPTION_KEY=$(openssl rand -base64 48)
+PHX_HOST=localhost
+EOF
+)
+```
+
+For a trial without email, seed a demo admin before registering in the browser. Add `SEED_ADMIN_EMAIL`, `SEED_ADMIN_USERNAME` and `SEED_ADMIN_PASSWORD` to `.env` before starting Compose. Choose an 8–72 character password. To use the same password for Docker and native setup, generate one with `openssl rand -hex 24`. For a custom password in the Compose `.env`, single-quote the value to preserve characters such as `$` and `#`, and escape any embedded apostrophe as `\'`. The native `.env` loader keeps that backslash.
+
+```bash
+docker compose up -d --build
+```
+
+The first build takes a few minutes to install Chromium and compile the app and assets. Check startup with `docker compose ps`. Once the app is healthy, open [http://localhost:4000](http://localhost:4000).
+
+If you configured a demo admin, run the seed command below. Then sign in with its email and password.
+
+```bash
+docker compose exec app bin/quantum_billing eval 'Application.ensure_all_started(:quantum_billing); QuantumBilling.Release.seed()'
+```
+
+To register through the browser, configure an SMTP relay first so the app can send the confirmation email. The seed command confirms accounts it creates.
+
+See the [Docker Compose deployment guide](docs/deployment.md#docker-compose) or the [Coolify guide](docs/deployment-coolify.md) for production setup.
+
+### Native development setup
+
+If you started the Docker app in this checkout, run `docker compose stop app` before starting the native server to free port 4000.
+
 You need Elixir 1.18.3 / Erlang OTP 27, PostgreSQL 16, and Chromium for PDF generation. The [stack guide](docs/tech-stack.md) explains the pinned versions.
 
 1. **Create your `.env` file**, only if it does not already exist, with `cp .env.example .env`. Set `DB_USERNAME` and `DB_PASSWORD`, and fill `SECRET_KEY_BASE`, `TOTP_ENCRYPTION_KEY` and `SECRETS_ENCRYPTION_KEY` with a separate `openssl rand -base64 48` value each. On an existing installation, keep the encryption keys you already have.
