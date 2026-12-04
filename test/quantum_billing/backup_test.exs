@@ -557,6 +557,30 @@ defmodule QuantumBilling.BackupTest do
       assert Clients.get_client(client.id).country == "IN"
     end
 
+    test "older backups restore recurring profiles with reverse charge disabled" do
+      client = client_fixture()
+
+      {:ok, profile} =
+        Recurring.create_profile(%{
+          title: "Legacy retainer",
+          frequency: "Monthly",
+          next_run_date: Date.utc_today(),
+          client_id: client.id,
+          reverse_charge: true
+        })
+
+      legacy =
+        Backup.export_json()
+        |> Jason.decode!()
+        |> update_in(["recurring_profiles"], fn rows ->
+          Enum.map(rows, &Map.delete(&1, "reverse_charge"))
+        end)
+        |> Jason.encode!()
+
+      assert {:ok, %{recurring_profiles: 1}} = Backup.restore_json(legacy)
+      assert Recurring.get_profile!(profile.id).reverse_charge == false
+    end
+
     test "a VAT business keeps its rates and each line's rate snapshot" do
       owner = QuantumBilling.AccountsFixtures.owner_fixture()
       business = QuantumBilling.Businesses.default!()
@@ -700,7 +724,8 @@ defmodule QuantumBilling.BackupTest do
           frequency: "Monthly",
           next_run_date: Date.utc_today(),
           client_id: client.id,
-          auto_send_email: false
+          auto_send_email: false,
+          reverse_charge: true
         })
 
       {:ok, binned_profile} = Recurring.delete_profile(profile)
@@ -726,6 +751,7 @@ defmodule QuantumBilling.BackupTest do
       assert Recurring.list_profiles() == []
       assert [%{id: profile_id}] = Recurring.list_deleted_profiles()
       assert profile_id == profile.id
+      assert hd(Recurring.list_deleted_profiles()).reverse_charge
       assert Recurring.due_profiles() == []
     end
 

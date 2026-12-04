@@ -22,6 +22,7 @@ defmodule QuantumBilling.Recurring.RecurringProfile do
     field :billing_day, :integer
     field :status, :string, default: "Active"
     field :auto_send_email, :boolean, default: true
+    field :reverse_charge, :boolean, default: false
     field :items_json, :string
 
     # Set when the profile is moved to the Bin. Never cast.
@@ -35,7 +36,7 @@ defmodule QuantumBilling.Recurring.RecurringProfile do
     timestamps(type: :utc_datetime)
   end
 
-  @castable ~w(title frequency next_run_date status auto_send_email client_id items_json)a
+  @castable ~w(title frequency next_run_date status auto_send_email reverse_charge client_id items_json)a
 
   def changeset(profile, attrs) do
     profile

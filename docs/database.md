@@ -525,12 +525,13 @@ Sources: [e-way bill schema](../lib/quantum_billing/e_way_bills/e_way_bill.ex), 
 | `billing_day` | `smallint` | Required (1–31). Preserves the intended day across short months. |
 | `status` | `varchar(255)` | Required; `Active` |
 | `auto_send_email` | `boolean` | Required; `true` |
+| `reverse_charge` | `boolean` | Required; `false` |
 | `client_id` | `bigint` FK → same-schema `clients.id` | Nullable in SQL; delete sets `NULL` |
 | `items_json` | `text` | Nullable; JSON encoded as text |
 | `custom_fields` | `jsonb` | Required; `{}` |
 | `deleted_at` | timestamp | Nullable; Bin marker |
 
-The changeset requires `client_id` even though the database permits null after a client is physically deleted. Frequencies are Monthly/Quarterly/Annually and statuses Active/Paused in the application. The recurring sweep reads active, kept profiles by next-run date. Indexes cover `client_id`, `next_run_date`, `status`, `(status, next_run_date)`, and binned `deleted_at` rows. There is no separate recurring-item table or persisted foreign key from a generated invoice back to a profile. A generated invoice copies a profile's custom-field values into the active invoice fields with the same key and type.
+The changeset requires `client_id` even though the database permits null after a client is physically deleted. Frequencies are Monthly/Quarterly/Annually and statuses Active/Paused in the application. The recurring sweep reads active, kept profiles by next-run date. Indexes cover `client_id`, `next_run_date`, `status`, `(status, next_run_date)`, and binned `deleted_at` rows. There is no separate recurring-item table or persisted foreign key from a generated invoice back to a profile. A generated invoice copies a profile's custom-field values into the active invoice fields with the same key and type. The `reverse_charge` flag is copied to generated invoices. GST profiles require the client to have a GSTIN both when saved and when run; older backups without this field restore it as `false`.
 
 Source: [recurring-profile schema](../lib/quantum_billing/recurring/recurring_profile.ex), [recurring context](../lib/quantum_billing/recurring.ex).
 
