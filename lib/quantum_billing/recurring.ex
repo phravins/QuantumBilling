@@ -13,12 +13,15 @@ defmodule QuantumBilling.Recurring do
   require Logger
 
   alias QuantumBilling.Audit
+  alias QuantumBilling.Clients.Client
   alias QuantumBilling.CustomFields
   alias QuantumBilling.InvoiceNotifier
   alias QuantumBilling.Invoices
   alias QuantumBilling.Paging
   alias QuantumBilling.Recurring.RecurringProfile
   alias QuantumBilling.Repo
+  alias QuantumBilling.Settings
+  alias QuantumBilling.Settings.Organization
   alias QuantumBilling.Workers.RecurringInvoiceWorker
 
   @default_per_page 10
@@ -98,7 +101,9 @@ defmodule QuantumBilling.Recurring do
   Builds a changeset for a recurring profile.
   """
   def change_profile(%RecurringProfile{} = profile \\ %RecurringProfile{}, attrs \\ %{}) do
-    RecurringProfile.changeset(profile, attrs)
+    profile
+    |> RecurringProfile.changeset(attrs)
+    |> validate_reverse_charge_client()
   end
 
   @doc """
@@ -107,6 +112,7 @@ defmodule QuantumBilling.Recurring do
   def create_profile(attrs) do
     %RecurringProfile{}
     |> RecurringProfile.changeset(attrs)
+    |> validate_reverse_charge_client()
     |> Repo.insert()
     |> Audit.record(:recurring_profile_created, "RecurringProfile", &audit_opts/1)
   end
@@ -116,7 +122,11 @@ defmodule QuantumBilling.Recurring do
   save that changes nothing is not logged.
   """
   def update_profile(%RecurringProfile{} = profile, attrs) do
-    changeset = RecurringProfile.changeset(profile, attrs)
+    changeset =
+      profile
+      |> RecurringProfile.changeset(attrs)
+      |> validate_reverse_charge_client()
+
     changes = Audit.changes(changeset, summarize: [:items_json])
 
     action =
@@ -136,6 +146,35 @@ defmodule QuantumBilling.Recurring do
     |> Audit.record(action, "RecurringProfile", fn updated ->
       if changes == %{}, do: :skip, else: [changes: changes] ++ audit_opts(updated)
     end)
+  end
+
+  defp validate_reverse_charge_client(changeset) do
+    if Ecto.Changeset.get_field(changeset, :reverse_charge) == true and
+         not Organization.vat?(Settings.get_organization()) do
+      client_id = Ecto.Changeset.get_field(changeset, :client_id)
+
+      case client_id && Repo.get(Client, client_id) do
+        %Client{gstin: gstin} when is_binary(gstin) ->
+          if String.trim(gstin) == "" do
+            Ecto.Changeset.add_error(
+              changeset,
+              :client_id,
+              "must have a GSTIN for reverse-charge billing"
+            )
+          else
+            changeset
+          end
+
+        _ ->
+          Ecto.Changeset.add_error(
+            changeset,
+            :client_id,
+            "must have a GSTIN for reverse-charge billing"
+          )
+      end
+    else
+      changeset
+    end
   end
 
   @doc """
@@ -328,6 +367,7 @@ defmodule QuantumBilling.Recurring do
       invoice_date: today,
       due_date: Date.add(today, client.payment_terms_days || 30),
       remarks: "Generated automatically from recurring profile: #{profile.title}",
+      reverse_charge: profile.reverse_charge,
       items: items(profile),
       custom_fields: carried_fields(profile),
       custom_fields_system: true
