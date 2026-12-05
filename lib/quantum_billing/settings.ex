@@ -96,6 +96,7 @@ defmodule QuantumBilling.Settings do
         if lock_payee_owner(scope) do
           %{id: id} = ensure_organization()
           organization = Repo.one!(from o in Organization, where: o.id == ^id, lock: "FOR UPDATE")
+
           changeset = change_organization(organization, attrs, section)
 
           with {:ok, saved} <- save(changeset, section),
