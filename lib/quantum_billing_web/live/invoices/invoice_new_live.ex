@@ -301,6 +301,62 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
 
   defp saved_message(_existing, invoice), do: "Invoice #{invoice.invoice_number} updated."
 
+  defp credit_limit_warning(socket, invoice) do
+    client_id = invoice.client_id
+
+    {socket, client, outstanding} = cached_credit_limit_client(socket, client_id)
+    business_currency = Organization.currency_code(socket.assigns.organization)
+    invoice_currency = invoice.currency || business_currency
+
+    warning =
+      with true <- not is_nil(client),
+           true <- invoice_currency == business_currency,
+           true <- is_integer(client.credit_limit) and client.credit_limit > 0 do
+        previous =
+          case socket.assigns.invoice do
+            %Invoice{id: id, client_id: ^client_id, grand_total: amount, status: status}
+            when not is_nil(id) and status not in ["Paid", "Cancelled"] ->
+              amount || 0
+
+            _ ->
+              0
+          end
+
+        projected = max(outstanding - previous, 0) + (invoice.grand_total || 0)
+
+        if Clients.over_credit_limit?(client, projected) do
+          "This invoice takes #{client.name} to " <>
+            "#{QuantumBillingWeb.Format.money(projected, business_currency)} outstanding, " <>
+            "over their #{QuantumBillingWeb.Format.money(client.credit_limit, business_currency)} credit limit."
+        end
+      else
+        _ -> nil
+      end
+
+    {socket, warning}
+  end
+
+  defp cached_credit_limit_client(socket, client_id) do
+    if Map.get(socket.assigns, :credit_limit_client_id) == client_id do
+      {
+        socket,
+        Map.get(socket.assigns, :credit_limit_client),
+        Map.get(socket.assigns, :credit_limit_outstanding, 0)
+      }
+    else
+      client = if client_id, do: Clients.get_client(client_id)
+      outstanding = if client, do: Clients.outstanding(client), else: 0
+
+      socket =
+        socket
+        |> assign(:credit_limit_client_id, client_id)
+        |> assign(:credit_limit_client, client)
+        |> assign(:credit_limit_outstanding, outstanding)
+
+      {socket, client, outstanding}
+    end
+  end
+
   def handle_info({:clear_hsn_notice, index}, socket),
     do: {:noreply, HsnSuggestions.clear_notice(socket, index)}
 
@@ -319,6 +375,8 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
   defp assign_form(socket, %Ecto.Changeset{} = changeset) do
     invoice = Ecto.Changeset.apply_changes(changeset)
 
+    {socket, warning} = credit_limit_warning(socket, invoice)
+
     socket
     |> assign(:form, to_form(changeset, as: "invoice"))
     |> assign(:summary, invoice)
@@ -328,6 +386,7 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
       Quotations.conversion_total_change(socket.assigns.from_quotation, invoice)
     )
     |> assign(:intra_state?, Invoice.intra_state?(changeset))
+    |> assign(:credit_limit_warning, warning)
   end
 
   # A named term implies the due date; "Custom" leaves whatever is in the box.
@@ -484,8 +543,7 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
                 type="select"
                 required
                 options={Invoices.invoice_types()}
-              />
-              <%!-- Frozen onto the invoice on save, so editable only while a draft. --%>
+              /> <%!-- Frozen onto the invoice on save, so editable only while a draft. --%>
               <.field
                 :if={@template_options != []}
                 field={f[:template_id]}
@@ -563,7 +621,6 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
             truncated?={@client_options_truncated?}
             gstin_hint={@gstin_hint}
           />
-
           <.items_section
             form={f}
             vat?={@vat?}
@@ -573,6 +630,14 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
             summary={@summary}
             item_definitions={@item_definitions}
           />
+          <div
+            :if={@credit_limit_warning}
+            id="credit-limit-warning"
+            role="alert"
+            class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300"
+          >
+            <.icon name="hero-exclamation-triangle" class="mr-1 inline size-4" /> {@credit_limit_warning}
+          </div>
 
           <.card padding="p-4">
             <div class="mb-3 flex items-center gap-2.5">
@@ -620,9 +685,7 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
             currency={@currency}
             vat?={@vat?}
             intra_state?={@intra_state?}
-          />
-
-          <.company_card organization={@organization} vat?={@vat?} />
+          /> <.company_card organization={@organization} vat?={@vat?} />
         </div>
       </div>
     </Layouts.app>

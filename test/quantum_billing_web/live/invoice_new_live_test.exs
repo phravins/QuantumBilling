@@ -25,21 +25,25 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
     :ok
   end
 
-  defp create_client do
-    {:ok, client} =
-      Clients.create_client(%{
-        "client_type" => "Registered Business",
-        "name" => "V2V Technologies",
-        "gstin" => "27AAACP8542D1ZS",
-        "email" => "billing@v2v.in",
-        "phone" => "9876543210",
-        "billing_line1" => "123 Business Park",
-        "billing_line2" => "Andheri East",
-        "billing_city" => "Mumbai",
-        "billing_state" => "Maharashtra (27)",
-        "billing_pin" => "400093"
-      })
+  defp create_client(overrides \\ %{}) do
+    attrs =
+      Map.merge(
+        %{
+          "client_type" => "Registered Business",
+          "name" => "V2V Technologies",
+          "gstin" => "27AAACP8542D1ZS",
+          "email" => "billing@v2v.in",
+          "phone" => "9876543210",
+          "billing_line1" => "123 Business Park",
+          "billing_line2" => "Andheri East",
+          "billing_city" => "Mumbai",
+          "billing_state" => "Maharashtra (27)",
+          "billing_pin" => "400093"
+        },
+        overrides
+      )
 
+    {:ok, client} = Clients.create_client(attrs)
     client
   end
 
@@ -712,6 +716,43 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
       view |> form("#invoice-form", %{"invoice" => %{"client_id" => ""}}) |> render_change()
 
       refute has_element?(view, "#invoice-form p", "No GSTIN on file")
+    end
+  end
+
+  describe "client credit limit warning" do
+    test "shows a warning when the new invoice exceeds the limit", %{conn: conn} do
+      client = create_client(%{"credit_limit" => "50000"})
+      {:ok, view, _html} = live(conn, ~p"/invoices/new")
+
+      view
+      |> form("#invoice-form", %{
+        "invoice" => valid_params(%{"client_id" => to_string(client.id)})
+      })
+      |> render_change()
+
+      assert has_element?(view, "#credit-limit-warning")
+    end
+
+    test "does not show a warning when the invoice is under the limit", %{conn: conn} do
+      client = create_client(%{"credit_limit" => "60000"})
+      {:ok, view, _html} = live(conn, ~p"/invoices/new")
+
+      view
+      |> form("#invoice-form", %{
+        "invoice" => valid_params(%{"client_id" => to_string(client.id)})
+      })
+      |> render_change()
+
+      refute has_element?(view, "#credit-limit-warning")
+    end
+
+    test "does not double-count the existing invoice when editing", %{conn: conn} do
+      client = create_client(%{"credit_limit" => "60000"})
+      invoice = create_invoice(valid_params(%{"client_id" => to_string(client.id)}))
+
+      {:ok, view, _html} = live(conn, ~p"/invoices/#{invoice.id}/edit")
+
+      refute has_element?(view, "#credit-limit-warning")
     end
   end
 
