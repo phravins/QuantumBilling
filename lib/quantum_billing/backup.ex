@@ -141,7 +141,7 @@ defmodule QuantumBilling.Backup do
 
   # deleted_at travels with the backup so binned records stay in the Bin.
   @profile_fields ~w(id title frequency next_run_date billing_day status auto_send_email client_id
-                     items_json deleted_at custom_fields)a
+                     items_json reverse_charge deleted_at custom_fields)a
 
   @reverse_charge_fields ~w(rc_cgst_amount rc_sgst_amount rc_igst_amount rc_cess_amount
                             rc_tax_amount)a
@@ -836,11 +836,14 @@ defmodule QuantumBilling.Backup do
   defp fill_legacy_defaults(CreditNote, %{note_date: nil} = row),
     do: %{row | note_date: QuantumBilling.Compliance.local_date()}
 
-  defp fill_legacy_defaults(
-         RecurringProfile,
-         %{billing_day: nil, next_run_date: %Date{day: day}} = row
-       ),
-       do: %{row | billing_day: day}
+  defp fill_legacy_defaults(RecurringProfile, row) do
+    row =
+      if is_nil(row.billing_day) and match?(%Date{}, row.next_run_date),
+        do: %{row | billing_day: row.next_run_date.day},
+        else: row
+
+    if is_nil(row.reverse_charge), do: %{row | reverse_charge: false}, else: row
+  end
 
   defp fill_legacy_defaults(_schema, row), do: row
 

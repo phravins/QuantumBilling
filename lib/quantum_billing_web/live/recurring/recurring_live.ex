@@ -3,11 +3,14 @@ defmodule QuantumBillingWeb.RecurringLive do
   use QuantumBillingWeb, :live_view
 
   import QuantumBillingWeb.CustomFieldComponents, only: [custom_fields_section: 1]
+  import QuantumBillingWeb.SettingsComponents, only: [toggle: 1]
 
   alias QuantumBilling.Clients
   alias QuantumBilling.Compliance
   alias QuantumBilling.CustomFields
   alias QuantumBilling.Recurring
+  alias QuantumBilling.Settings
+  alias QuantumBilling.Settings.Organization
 
   @per_page 10
 
@@ -19,6 +22,7 @@ defmodule QuantumBillingWeb.RecurringLive do
      |> assign(:client_search, "")
      |> assign(:page, 1)
      |> assign(:per_page, @per_page)
+     |> assign(:vat?, Organization.vat?(Settings.get_organization()))
      |> assign_clients()
      |> assign(:form, to_form(Recurring.change_profile()))
      |> assign(:custom_definitions, CustomFields.active_definitions("recurring_profile"))
@@ -440,6 +444,19 @@ defmodule QuantumBillingWeb.RecurringLive do
               </div>
             </div>
 
+            <div id="recurring-reverse-charge" class="mt-3">
+              <.toggle
+                field={@form[:reverse_charge]}
+                label="Reverse charge"
+                hint={
+                  if @vat?,
+                    do: "The customer accounts for the VAT, so none is charged on this invoice.",
+                    else:
+                      "The buyer pays the GST to the government (Section 9(3) / IGST 5(3)). " <>
+                        "The tax is printed but not charged. Needs the buyer's GSTIN."
+                }
+              />
+            </div>
             <div class="flex items-center gap-2 pt-2">
               <input
                 type="checkbox"
