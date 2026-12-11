@@ -72,7 +72,15 @@ defmodule QuantumBilling.Settings do
   """
   def update_section(%Organization{} = organization, attrs, section, opts \\ []) do
     changeset = organization |> change_organization(attrs, section) |> resolve_relay(section)
+    persist_section(changeset, attrs, section, opts)
+  end
 
+  @doc "Saves a validated logo path from the upload flow, or clears the logo."
+  def put_logo(%Organization{} = organization, path) do
+    persist_section(Organization.logo_changeset(organization, path), %{}, :customization, [])
+  end
+
+  defp persist_section(changeset, attrs, section, opts) do
     result =
       if changeset.valid? and payee_changed?(changeset) do
         save_payee_settings(changeset, attrs, section, Keyword.get(opts, :scope))

@@ -383,12 +383,12 @@ defmodule QuantumBillingWeb.SettingsLive do
   end
 
   def handle_event("remove_logo", _params, socket) do
-    organization = socket.assigns.organization
+    organization = Settings.get_organization()
     previous = organization.doc_logo_path
 
-    case Settings.update_section(organization, %{"doc_logo_path" => nil}, :customization) do
+    case Settings.put_logo(organization, nil) do
       {:ok, organization} ->
-        delete_logo_file(previous)
+        DesignAssets.delete_unreferenced(previous)
 
         {:noreply,
          socket
@@ -811,7 +811,9 @@ defmodule QuantumBillingWeb.SettingsLive do
     with {:ok, path} <-
            consume_uploaded_entry(socket, entry, fn meta -> store_logo(meta, entry) end),
          {:ok, saved} <- save_logo(organization, path) do
-      if organization.doc_logo_path != path, do: delete_logo_file(organization.doc_logo_path)
+      if organization.doc_logo_path != path,
+        do: DesignAssets.delete_unreferenced(organization.doc_logo_path)
+
       {:noreply, socket |> assign_organization(saved) |> put_flash(:info, "Logo updated.")}
     else
       {:error, message} when is_binary(message) ->
@@ -828,7 +830,7 @@ defmodule QuantumBillingWeb.SettingsLive do
   # than leaving it for the unused-upload sweep. The current logo's file is kept,
   # because re-uploading the same image stores the same content-addressed path.
   defp save_logo(organization, path) do
-    case Settings.update_section(organization, %{"doc_logo_path" => path}, :customization) do
+    case Settings.put_logo(organization, path) do
       {:ok, saved} ->
         {:ok, saved}
 
@@ -843,7 +845,7 @@ defmodule QuantumBillingWeb.SettingsLive do
   end
 
   defp discard_new_logo(organization, path) do
-    if path != organization.doc_logo_path, do: delete_logo_file(path)
+    if path != organization.doc_logo_path, do: DesignAssets.delete_unreferenced(path)
   end
 
   defp store_logo(%{path: path}, entry) do
@@ -863,11 +865,6 @@ defmodule QuantumBillingWeb.SettingsLive do
   defp backup_upload_message(:not_accepted), do: "Choose a .json backup file."
   defp backup_upload_message(:too_many_files), do: "One backup file at a time."
   defp backup_upload_message(_other), do: "That file could not be uploaded. Try again."
-
-  # A design may show the same file (uploads are content-addressed).
-  defp delete_logo_file(path) do
-    unless DesignAssets.recorded?(path), do: Uploads.delete(path)
-  end
 
   # Import: a design file becomes a design; a letterhead image becomes the
   # background of a new Letterhead design. Either way the pad opens next.
