@@ -12,6 +12,8 @@ defmodule QuantumBilling.Backup do
   import Ecto.Query, warn: false
 
   alias QuantumBilling.Audit.AuditLog
+  alias QuantumBilling.Banking.BankStatement
+  alias QuantumBilling.Banking.BankTransaction
   alias QuantumBilling.Clients.Client
   alias QuantumBilling.Compliance.Filing, as: ComplianceFiling
   alias QuantumBilling.Compliance.Task, as: ComplianceTask
@@ -175,6 +177,15 @@ defmodule QuantumBilling.Backup do
   @invoice_payment_fields ~w(id invoice_id amount currency paid_on method reference
                              provider_payment_id note actor_id inferred inserted_at)a
 
+  # No actor user IDs: the file may be restored where those users don't exist.
+  @bank_statement_fields ~w(id filename file_fingerprint account_key account_label account_last4
+                            bank_name currency status total_rows imported_rows duplicate_rows
+                            imported_at inserted_at)a
+
+  @bank_transaction_fields ~w(id bank_statement_id transaction_date description reference amount
+                              direction currency row_fingerprint occurrence_index status
+                              matched_invoice_id confirmed_at inserted_at)a
+
   # Parents before children, so foreign keys resolve on restore.
   @sections [
     {:document_counters, DocumentCounter, ~w(id series period_key next_number)a},
@@ -193,6 +204,8 @@ defmodule QuantumBilling.Backup do
     {:e_way_bill_extensions, EWayBillExtension, @extension_fields},
     {:recurring_profiles, RecurringProfile, @profile_fields},
     {:credit_notes, CreditNote, @credit_note_fields},
+    {:bank_statements, BankStatement, @bank_statement_fields},
+    {:bank_transactions, BankTransaction, @bank_transaction_fields},
     {:compliance_tasks, ComplianceTask, @compliance_task_fields},
     {:compliance_filings, ComplianceFiling, @compliance_filing_fields},
     {:audit_logs, AuditLog, @audit_fields}
@@ -292,6 +305,8 @@ defmodule QuantumBilling.Backup do
           Repo.delete_all(AuditLog)
           Repo.delete_all(ComplianceTask)
           Repo.delete_all(ComplianceFiling)
+          Repo.delete_all(BankTransaction)
+          Repo.delete_all(BankStatement)
           Repo.delete_all(CreditNote)
           Repo.delete_all(InvoiceItem)
           Repo.delete_all(PartBUpdate)
@@ -326,7 +341,7 @@ defmodule QuantumBilling.Backup do
           # Rows keep their ids, so move every sequence past them.
           Enum.each(
             ~w(document_counters field_definitions tax_rates clients quotations quotation_items invoices invoice_items invoice_payments e_way_bills e_way_bill_part_b_updates e_way_bill_extensions
-               invoice_templates design_assets recurring_profiles credit_notes compliance_tasks
+               invoice_templates design_assets recurring_profiles credit_notes bank_statements bank_transactions compliance_tasks
                compliance_filings audit_logs),
             &resync_sequence/1
           )
@@ -480,7 +495,9 @@ defmodule QuantumBilling.Backup do
       {"invoice_payments", "invoice_id", "invoices"},
       {"quotations", "client_id", "clients"},
       {"quotation_items", "quotation_id", "quotations"},
-      {"credit_notes", "invoice_id", "invoices"}
+      {"credit_notes", "invoice_id", "invoices"},
+      {"bank_transactions", "bank_statement_id", "bank_statements"},
+      {"bank_transactions", "matched_invoice_id", "invoices"}
     ]
 
     for {section, field, parent} <- parents,
