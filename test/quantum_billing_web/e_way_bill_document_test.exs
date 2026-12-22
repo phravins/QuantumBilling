@@ -225,6 +225,30 @@ defmodule QuantumBillingWeb.EWayBillDocumentTest do
       assert Document.html(inter, organization) =~ "0.00 + 0.00 + 18.00 + 0.00"
     end
 
+    test "prints the IGST split and recipient tax for an interstate reverse-charge bill",
+         %{organization: organization} do
+      bill = invoice_with_bill("Karnataka (29)", "18")
+
+      invoice = %{
+        bill.invoice
+        | reverse_charge: true,
+          cgst_amount: 0,
+          sgst_amount: 0,
+          igst_amount: 0,
+          rc_igst_amount: 180_000,
+          grand_total: 1_000_000
+      }
+
+      bill = %{bill | invoice: invoice}
+      html = Document.html(bill, organization)
+
+      assert html =~ "0.00 + 0.00 + 18.00 + 0.00"
+      assert html =~ "reverse charge"
+      assert html =~ "IGST @ 18%"
+      assert html =~ "1,800.00"
+      assert html =~ "10,000.00"
+    end
+
     # Part-B is a table of legs on the real form, so a vehicle change has to
     # add a row rather than quietly rewrite the one that is printed.
     test "prints every leg of the journey in Part-B", %{conn: conn} do

@@ -11,6 +11,7 @@ defmodule QuantumBillingWeb.EWayBillDoc.Document do
   alias QuantumBilling.EWayBills.EWayBill
   alias QuantumBilling.EWayBills.Validity
   alias QuantumBilling.Invoices.Invoice
+  alias QuantumBilling.Tax
   alias QuantumBilling.Payments.QRCode
   alias QuantumBilling.Settings.Organization
 
@@ -576,6 +577,17 @@ defmodule QuantumBillingWeb.EWayBillDoc.Document do
                   <td>{rupees(@invoice.cess_amount, decimals: 2, space: true)}</td>
                 </tr>
 
+                <tr :if={Tax.reverse_charge_legend(@invoice)}>
+                  <td colspan="2">
+                    <strong>{Tax.reverse_charge_legend(@invoice)}</strong>
+                  </td>
+                </tr>
+
+                <tr :for={head <- Tax.reverse_charge_heads(@invoice)}>
+                  <td>{head.label} (Reverse Charge)</td>
+                  <td>{rupees(head.amount, decimals: 2, space: true)}</td>
+                </tr>
+
                 <tr class="is-total">
                   <td>Total Invoice Value</td>
                   <td>{rupees(@invoice.grand_total || 0, decimals: 2, space: true)}</td>
@@ -801,14 +813,15 @@ defmodule QuantumBillingWeb.EWayBillDoc.Document do
 
   defp transport_reason(_domestic), do: "Supply"
 
-  defp tax_split(%Invoice{igst_amount: igst}, item) when is_integer(igst) and igst > 0 do
+  defp tax_split(%Invoice{} = invoice, item) do
     rate = item.tax_rate || 0
-    "0.00 + 0.00 + #{decimal(rate)} + 0.00"
-  end
 
-  defp tax_split(_intra_state, item) do
-    half = (item.tax_rate || 0) / 2
-    "#{decimal(half)} + #{decimal(half)} + 0.00 + 0.00"
+    if Invoice.intra_state?(invoice) do
+      half = rate / 2
+      "#{decimal(half)} + #{decimal(half)} + 0.00 + 0.00"
+    else
+      "0.00 + 0.00 + #{decimal(rate)} + 0.00"
+    end
   end
 
   defp decimal(number), do: :erlang.float_to_binary(number / 1, decimals: 2)
