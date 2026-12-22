@@ -536,6 +536,69 @@ defmodule QuantumBilling.EInvoiceTest do
       assert Enum.any?(problems, &(&1 =~ "without payment of tax"))
     end
 
+    # EXPWP claims a refund of the IGST paid, so there must be some.
+    test "is refused when marked as with payment but charging no IGST" do
+      invoice = export(%{"export_type" => "EXPORT_WITH_PAY"}, %{"tax_rate" => "0"})
+
+      assert {:error, problems} = EInvoice.xml_for(invoice)
+      assert Enum.any?(problems, &(&1 =~ "with payment of tax, but charges no IGST"))
+    end
+
+    # AED 0.01 at ₹22.51 is 22.51 paise: fifty lines round to ₹11.50, but their
+    # AED 0.50 is ₹11.26 (half up), so 24 paise come off 24 of the lines.
+    test "rounding never makes a converted line negative" do
+      line = %{
+        "description" => "Pin",
+        "hsn_sac" => "998311",
+        "quantity" => "1",
+        "unit" => "Nos",
+        "rate" => "0.01",
+        "tax_rate" => "0"
+      }
+
+      tree =
+        tree(
+          export(%{
+            "currency" => "AED",
+            "exchange_rate" => "22.51",
+            "items" => Map.new(0..49, &{"#{&1}", line})
+          })
+        )
+
+      items = item_nodes(tree)
+
+      assert items |> Enum.map(&text(&1, ["AssAmt"])) |> Enum.frequencies() ==
+               %{"0.22" => 24, "0.23" => 26}
+
+      assert text(tree, ["ValDtls", "AssVal"]) == "11.26"
+      assert Decimal.equal?(sum(items, "AssAmt"), Decimal.new("11.26"))
+    end
+
+    # The IRP refuses a line whose amount isn't its quantity times its price.
+    test "a converted unit price times the quantity is the line's amount" do
+      for {currency, rate, quantity, price, unit_price, amount} <- [
+            {"USD", "82.50", "1000", "99.99", "8249.175", "8249175.00"},
+            {"USD", "83.25", "2", "500", "41625.00", "83250.00"},
+            {"GBP", "105.125", "3", "10.01", "1052.30", "3156.90"}
+          ] do
+        invoice =
+          export(%{"currency" => currency, "exchange_rate" => rate}, %{
+            "quantity" => quantity,
+            "rate" => price
+          })
+
+        [item] = item_nodes(tree(invoice))
+        assert text(item, ["UnitPrice"]) == unit_price
+        assert text(item, ["TotAmt"]) == amount
+
+        assert [%{"UnitPrice" => json_price, "TotAmt" => json_amount}] =
+                 EInvoice.to_json(invoice)["ItemList"]
+
+        assert json_price == String.to_float(unit_price)
+        assert json_amount == String.to_float(amount)
+      end
+    end
+
     # 1 is the column's default, so nobody set a rate for USD.
     test "is refused in a foreign currency at the default exchange rate" do
       assert {:error, problems} = EInvoice.xml_for(export(%{"currency" => "USD"}))

@@ -45,6 +45,9 @@ defmodule QuantumBilling.Invoices.Export do
       ),
       if(kind(invoice) == :wopay and head(invoice, :igst) != 0,
         do: "is marked as an export without payment of tax (LUT or bond), but charges IGST"
+      ),
+      if(kind(invoice) == :wpay and untaxed?(invoice),
+        do: "is marked as an export with payment of tax, but charges no IGST"
       )
     ]
     |> Enum.reject(&is_nil/1)
@@ -75,50 +78,52 @@ defmodule QuantumBilling.Invoices.Export do
   def in_rupees(amount, %Invoice{currency: currency}) when currency in [nil, "INR"], do: amount
 
   def in_rupees(amount, %Invoice{} = invoice) do
-    amount
-    |> Decimal.new()
-    |> Decimal.mult(rate(invoice))
-    |> Decimal.round(0)
-    |> Decimal.to_integer()
+    amount |> exact_rupees(invoice) |> Decimal.round(0) |> Decimal.to_integer()
   end
 
+  # In paise, before rounding.
+  defp exact_rupees(amount, invoice), do: Decimal.mult(amount || 0, rate(invoice))
+
   @doc """
-  Converts each line's `keys` to paise. Each key's rounding goes on its
-  largest line, so the lines add up to their converted total; nothing else
-  is folded in.
+  Converts each line's `keys` to paise. Each key's rounding difference is
+  spread a paisa a line, so the lines add up to their converted total and none
+  is a paisa or more from its exact value; nothing else is folded in.
   """
   def lines_in_rupees(lines, _keys, %Invoice{currency: currency}) when currency in [nil, "INR"],
     do: lines
 
   def lines_in_rupees(lines, keys, %Invoice{} = invoice) do
-    converted =
-      Enum.map(lines, fn line ->
-        Enum.reduce(keys, line, fn key, line ->
-          Map.update!(line, key, &in_rupees(&1, invoice))
-        end)
-      end)
-
-    Enum.reduce(keys, converted, fn key, converted ->
-      total = Enum.sum_by(lines, &(Map.fetch!(&1, key) || 0))
-      settle_largest(converted, key, in_rupees(total, invoice))
+    Enum.reduce(keys, lines, fn key, lines ->
+      amounts = lines |> Enum.map(&Map.fetch!(&1, key)) |> amounts_in_rupees(invoice)
+      Enum.zip_with(lines, amounts, &Map.put(&1, key, &2))
     end)
   end
 
-  # Puts a rounding difference on the line with the most of `key`, where it
-  # weighs least and cannot turn a line negative.
-  defp settle_largest(lines, key, total) do
-    case total - Enum.sum_by(lines, &Map.fetch!(&1, key)) do
-      0 ->
-        lines
+  # Moves the lines that rounding took furthest the wrong way back by a paisa,
+  # until they add up to the converted total. Only a line that was rounded up is
+  # ever lowered, so none goes below zero.
+  defp amounts_in_rupees(amounts, invoice) do
+    rounded = Enum.map(amounts, &in_rupees(&1, invoice))
+    total = amounts |> Enum.sum_by(&(&1 || 0)) |> in_rupees(invoice)
+    diff = total - Enum.sum(rounded)
+    step = if diff < 0, do: -1, else: 1
 
-      diff ->
-        {_line, index} =
-          lines
-          |> Enum.with_index()
-          |> Enum.max_by(fn {line, _index} -> abs(Map.fetch!(line, key)) end)
+    moved =
+      amounts
+      |> Enum.zip(rounded)
+      |> Enum.with_index()
+      |> Enum.sort_by(
+        fn {{amount, rounded}, _index} ->
+          amount |> exact_rupees(invoice) |> Decimal.sub(rounded) |> Decimal.mult(step)
+        end,
+        {:desc, Decimal}
+      )
+      |> Enum.take(abs(diff))
+      |> MapSet.new(fn {_amounts, index} -> index end)
 
-        List.update_at(lines, index, &Map.update!(&1, key, fn amount -> amount + diff end))
-    end
+    rounded
+    |> Enum.with_index()
+    |> Enum.map(fn {amount, index} -> if index in moved, do: amount + step, else: amount end)
   end
 
   # The column's default is the float 1.0, which an invoice keeps until it is
@@ -130,6 +135,8 @@ defmodule QuantumBilling.Invoices.Export do
   # A head's tax as the returns report it: what the invoice charged, or on a
   # reverse-charge invoice the tax the recipient pays.
   defp head(%Invoice{} = invoice, head), do: Payload.reported_tax(invoice, head)
+
+  defp untaxed?(invoice), do: Enum.all?([:cgst, :sgst, :igst], &(head(invoice, &1) == 0))
 
   defp blank?(value) when is_binary(value), do: String.trim(value) == ""
   defp blank?(_value), do: true

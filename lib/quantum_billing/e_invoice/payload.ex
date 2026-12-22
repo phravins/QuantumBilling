@@ -160,9 +160,9 @@ defmodule QuantumBilling.EInvoice.Payload do
   end
 
   @doc """
-  Each line with its unit price, amount and tax heads in paise. A foreign-
-  currency invoice is converted at its exchange rate, each figure's rounding
-  going on its largest line, so the lines add up to `values/1`.
+  Each line with its amount and tax heads in paise, and its unit price in
+  rupees. A foreign-currency invoice is converted at its exchange rate, each
+  figure's rounding spread over the lines, so they add up to `values/1`.
   """
   def lines(%Invoice{items: items} = invoice) when is_list(items) do
     heads = QuantumBilling.Tax.GST.invoice_line_heads(invoice, Invoice.intra_state?(invoice))
@@ -172,7 +172,6 @@ defmodule QuantumBilling.EInvoice.Payload do
     |> Enum.map(fn {item, {cgst, sgst, igst}} ->
       %{
         item: item,
-        unit_price: Export.in_rupees(item.rate, invoice),
         amount: InvoiceItem.amount(item),
         cgst: cgst,
         sgst: sgst,
@@ -180,9 +179,23 @@ defmodule QuantumBilling.EInvoice.Payload do
       }
     end)
     |> Export.lines_in_rupees([:amount, :cgst, :sgst, :igst], invoice)
+    |> Enum.map(&Map.put(&1, :unit_price, unit_price(&1, invoice)))
   end
 
   def lines(%Invoice{}), do: []
+
+  # The IRP checks that quantity times unit price is the line's amount. A
+  # converted price is therefore worked back from the converted amount, to the
+  # three places the schema allows, rather than rounded on its own.
+  defp unit_price(%{item: item, amount: amount}, invoice) do
+    quantity = Money.quantity(item.quantity) || Decimal.new(0)
+
+    if Export.foreign_currency?(invoice) and Decimal.gt?(quantity, 0) do
+      amount |> Decimal.div(Decimal.mult(quantity, 100)) |> Decimal.round(3)
+    else
+      item.rate |> Export.in_rupees(invoice) |> Decimal.div(100) |> Decimal.round(2)
+    end
+  end
 
   # With RegRev "Y" the IRP lets the item value leave out the tax, which the
   # recipient pays; the tax amounts are still reported.
@@ -199,7 +212,7 @@ defmodule QuantumBilling.EInvoice.Payload do
        element("HsnCd", item.hsn_sac),
        element("Qty", quantity(item.quantity)),
        element("Unit", unit_code(item.unit)),
-       element("UnitPrice", decimal(line.unit_price)),
+       element("UnitPrice", price(line.unit_price)),
        element("TotAmt", decimal(amount)),
        element("AssAmt", decimal(amount)),
        element("GstRt", percent(item.tax_rate)),
@@ -318,6 +331,12 @@ defmodule QuantumBilling.EInvoice.Payload do
   # Paise in, rupees with two decimals out.
   defp decimal(nil), do: "0.00"
   defp decimal(paise) when is_integer(paise), do: Money.to_input(paise)
+
+  # Rupees to the paisa, with a third place only when the price needs it.
+  defp price(%Decimal{} = rupees) do
+    paise = Decimal.round(rupees, 2)
+    Decimal.to_string(if(Decimal.equal?(paise, rupees), do: paise, else: rupees), :normal)
+  end
 
   # A GST rate is a plain percentage, not money.
   defp percent(nil), do: "0.00"

@@ -102,7 +102,7 @@ defmodule QuantumBilling.EInvoice do
             "HsnCd" => item.hsn_sac,
             "Qty" => quantity(item.quantity),
             "Unit" => item.unit,
-            "UnitPrice" => rupees(line.unit_price),
+            "UnitPrice" => Decimal.to_float(line.unit_price),
             "TotAmt" => rupees(line.amount),
             "GstRt" => item.tax_rate,
             "TotItemVal" => rupees(line.amount)
