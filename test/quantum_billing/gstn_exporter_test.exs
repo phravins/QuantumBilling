@@ -823,6 +823,92 @@ defmodule QuantumBilling.GSTNExporterTest do
       assert total(lines, "iamt") == 0
     end
 
+    test "a note never puts IGST on an untaxed line, whatever the item order" do
+      # The untaxed item first and last: settling the paise must not depend on it.
+      for {rates, index} <- Enum.with_index([[0, 18, 18], [18, 18, 0]]) do
+        invoice =
+          invoice(%{
+            invoice_number: "INV-ORDER-#{index}",
+            place_of_supply: "Karnataka (29)",
+            client_gstin: "29CCCDE1234F1Z5",
+            taxable_value: 30_000,
+            cgst_amount: 0,
+            sgst_amount: 0,
+            igst_amount: 3_600,
+            grand_total: 33_600
+          })
+
+        for {rate, position} <- Enum.with_index(rates) do
+          item(invoice, %{
+            position: position,
+            tax_rate: rate,
+            rate: 10_000,
+            amount: 10_000,
+            hsn_sac: if(rate == 0, do: "1001", else: "998313")
+          })
+        end
+
+        # ₹112.10 of a ₹336 note: the scaled IGST has one paisa to settle.
+        note(invoice, %{subtotal: 30_000, tax_total: 3_600, grand_total: 11_210})
+      end
+
+      assert {:ok, json} = GSTNExporter.generate_gstr1_json("032026")
+      assert [%{"nt" => notes}] = json["cdnr"]
+      assert length(notes) == 2
+
+      for note <- notes do
+        lines = Enum.map(note["itms"], & &1["itm_det"])
+
+        zero = Enum.find(lines, &(&1["rt"] == 0.0))
+        assert zero["iamt"] == 0.0
+
+        taxed = for line <- lines, line["rt"] == 18.0, do: line["iamt"]
+        assert taxed != []
+        assert Enum.all?(taxed, &(&1 > 0))
+        # All 1,201 paise of the note's IGST, and none lost or made up.
+        assert_in_delta Enum.sum(taxed), 12.01, 1.0e-9
+      end
+    end
+
+    test "a one-paisa note puts its IGST on a taxed line, not the untaxed first line" do
+      # Every taxed line scales to zero paise of IGST (round(1800 * 1 / 5400)),
+      # so settling the one-paisa gap must still pick a line that carried IGST
+      # on the invoice — here the second line, not the 0% first line.
+      invoice =
+        invoice(%{
+          invoice_number: "INV-TINY-IGST",
+          place_of_supply: "Karnataka (29)",
+          client_gstin: "29CCCDE1234F1Z5",
+          taxable_value: 40_000,
+          cgst_amount: 0,
+          sgst_amount: 0,
+          igst_amount: 5_400,
+          grand_total: 45_400
+        })
+
+      for {rate, position} <- Enum.with_index([0, 18, 18, 18]) do
+        item(invoice, %{
+          position: position,
+          tax_rate: rate,
+          rate: 10_000,
+          amount: 10_000,
+          hsn_sac: if(rate == 0, do: "1001", else: "998313")
+        })
+      end
+
+      note(invoice, %{subtotal: 5, tax_total: 1, grand_total: 6})
+
+      assert {:ok, json} = GSTNExporter.generate_gstr1_json("032026")
+      assert [%{"nt" => [note]}] = json["cdnr"]
+
+      lines = Enum.map(note["itms"], & &1["itm_det"])
+      zero = Enum.find(lines, &(&1["rt"] == 0.0))
+      assert zero["iamt"] == 0.0
+
+      taxed = Enum.find(lines, &(&1["rt"] == 18.0))
+      assert_in_delta taxed["iamt"], 0.01, 1.0e-9
+    end
+
     # The issue-note form sends only the total; the stored split then defaults
     # to the whole invoice's ₹50,000 + ₹9,000.
     test "takes a note's lines from its total when its stored split does not add up to it" do

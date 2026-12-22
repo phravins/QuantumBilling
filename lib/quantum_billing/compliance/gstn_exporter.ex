@@ -545,10 +545,10 @@ defmodule QuantumBilling.Compliance.GSTNExporter do
           igst: scale(line.igst, tax, whole_tax)
       }
     end)
-    |> settle_first(:taxable, taxable)
-    |> settle_first(:cgst, cgst)
-    |> settle_first(:sgst, sgst)
-    |> settle_first(:igst, igst)
+    |> settle(:taxable, taxable, base)
+    |> settle(:cgst, cgst, base)
+    |> settle(:sgst, sgst, base)
+    |> settle(:igst, igst, base)
   end
 
   defp note_amounts(%CreditNote{} = note, whole_taxable, whole_tax) do
@@ -803,10 +803,45 @@ defmodule QuantumBilling.Compliance.GSTNExporter do
   defp scale(_value, _part, whole) when whole in [nil, 0], do: 0
   defp scale(value, part, whole), do: round((value || 0) * part / whole)
 
-  # Puts any rounding difference on the first line, so lines sum to the total.
-  defp settle_first([first | rest] = lines, key, total) do
-    diff = total - Enum.sum(Enum.map(lines, &Map.fetch!(&1, key)))
-    [Map.update!(first, key, &(&1 + diff)) | rest]
+  # Spreads any rounding difference over the lines that actually carry that
+  # amount, biggest share first, so the lines add up to the note exactly
+  # without putting IGST on an untaxed line or taking a line below zero. A
+  # head no line carries (which a real note never has) stays on the first line.
+  #
+  # Carriers are chosen by sign: a positive gap goes to a line whose source
+  # (the invoice's own) line carried the head, even when scaling a tiny note
+  # rounded every taxed line to zero; a negative gap only comes off a line
+  # that still carries some after scaling, so none goes below zero.
+  defp settle(lines, key, total, source_lines) do
+    settle_diff(lines, key, total - Enum.sum(Enum.map(lines, &Map.fetch!(&1, key))), source_lines)
+  end
+
+  defp settle_diff(lines, _key, 0, _source_lines), do: lines
+
+  defp settle_diff(lines, key, diff, source_lines) do
+    step = if diff > 0, do: 1, else: -1
+
+    lines
+    |> Enum.with_index()
+    |> Enum.filter(fn {line, index} ->
+      if diff > 0 do
+        source = Enum.at(source_lines, index)
+        source != nil and Map.fetch!(source, key) > 0
+      else
+        Map.fetch!(line, key) > 0
+      end
+    end)
+    |> Enum.min_by(fn {line, index} -> {-Map.fetch!(line, key), index} end, fn -> nil end)
+    |> case do
+      nil ->
+        [first | rest] = lines
+        [Map.update!(first, key, &(&1 + diff)) | rest]
+
+      {_line, index} ->
+        lines
+        |> List.update_at(index, &Map.update!(&1, key, fn value -> value + step end))
+        |> settle_diff(key, diff - step, source_lines)
+    end
   end
 
   # A head's tax as GSTR-1 reports it: what the invoice charged, or on a
