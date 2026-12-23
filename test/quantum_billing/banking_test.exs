@@ -260,6 +260,62 @@ defmodule QuantumBilling.BankingTest do
       end
     end
 
+    test "rejects out-of-range amount and occurrence_index in changeset", %{
+      statement: statement
+    } do
+      cs =
+        BankTransaction.changeset(
+          %BankTransaction{},
+          tx_attrs(%{amount: 9_223_372_036_854_775_808}),
+          %{
+            bank_statement_id: statement.id,
+            row_fingerprint: "fp",
+            occurrence_index: 2_147_483_648
+          }
+        )
+
+      refute cs.valid?
+      errors = errors_on(cs)
+      assert errors[:amount]
+      assert errors[:occurrence_index]
+    end
+
+    test "row_fingerprint/2 avoids delimiter collisions across fields" do
+      fp1 =
+        BankTransaction.row_fingerprint(
+          tx_attrs(%{description: "A|B", reference: "C"}),
+          account_key: "hdfc bank:4321"
+        )
+
+      fp2 =
+        BankTransaction.row_fingerprint(
+          tx_attrs(%{description: "A", reference: "B|C"}),
+          account_key: "hdfc bank:4321"
+        )
+
+      refute fp1 == fp2
+    end
+
+    test "rejects transactions whose currency differs from statement currency", %{
+      scope: scope,
+      statement: statement
+    } do
+      assert {:error, cs} =
+               Banking.create_transaction(scope, statement, tx_attrs(%{currency: "USD"}))
+
+      assert errors_on(cs)[:currency]
+
+      assert {:error, batch_cs} =
+               Banking.create_statement_with_transactions(
+                 scope,
+                 statement_attrs(%{currency: "INR"}),
+                 [tx_attrs(%{currency: "USD"})],
+                 statement_trusted()
+               )
+
+      assert errors_on(batch_cs)[:currency]
+    end
+
     test "rejects zero or negative occurrence_index", %{statement: statement} do
       for bad_occ <- [0, -1] do
         cs =

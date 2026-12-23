@@ -91,23 +91,30 @@ defmodule QuantumBilling.Banking do
     with :ok <- authorize_owner(scope),
          :ok <- verify_statement_tenant(statement) do
       preliminary =
-        BankTransaction.changeset(%BankTransaction{}, attrs, %{
+        %BankTransaction{}
+        |> BankTransaction.changeset(attrs, %{
           bank_statement_id: statement.id,
           row_fingerprint: "pending"
         })
+        |> validate_statement_currency(statement)
 
-      fingerprint =
-        Map.get(trusted, :row_fingerprint) ||
-          BankTransaction.row_fingerprint(preliminary, account_key: statement.account_key)
+      if not preliminary.valid? do
+        {:error, %{preliminary | action: :insert}}
+      else
+        fingerprint =
+          Map.get(trusted, :row_fingerprint) ||
+            BankTransaction.row_fingerprint(preliminary, account_key: statement.account_key)
 
-      trusted =
-        trusted
-        |> Map.put(:bank_statement_id, statement.id)
-        |> Map.put(:row_fingerprint, fingerprint)
+        trusted =
+          trusted
+          |> Map.put(:bank_statement_id, statement.id)
+          |> Map.put(:row_fingerprint, fingerprint)
 
-      %BankTransaction{}
-      |> BankTransaction.changeset(attrs, trusted)
-      |> Repo.insert()
+        %BankTransaction{}
+        |> BankTransaction.changeset(attrs, trusted)
+        |> validate_statement_currency(statement)
+        |> Repo.insert()
+      end
     end
   end
 
@@ -211,14 +218,30 @@ defmodule QuantumBilling.Banking do
     ])
   end
 
+  defp validate_statement_currency(changeset, statement) do
+    tx_currency = Ecto.Changeset.get_field(changeset, :currency)
+
+    if is_binary(tx_currency) and tx_currency != statement.currency do
+      Ecto.Changeset.add_error(
+        changeset,
+        :currency,
+        "must match statement currency (#{statement.currency})"
+      )
+    else
+      changeset
+    end
+  end
+
   defp insert_transactions!(statement, tx_attrs_list, duplicate_mode) do
     prepared =
       Enum.map(tx_attrs_list, fn attrs ->
         cs =
-          BankTransaction.changeset(%BankTransaction{}, attrs, %{
+          %BankTransaction{}
+          |> BankTransaction.changeset(attrs, %{
             bank_statement_id: statement.id,
             row_fingerprint: "pending"
           })
+          |> validate_statement_currency(statement)
 
         if not cs.valid?, do: Repo.rollback(cs)
 

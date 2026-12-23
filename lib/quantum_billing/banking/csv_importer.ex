@@ -700,46 +700,58 @@ defmodule QuantumBilling.Banking.CsvImporter do
     end
   end
 
+  @grouped_amount ~r/\A(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d+)?\z/
+
   # Exact string-to-minor-unit integer conversion; never uses floating-point math.
   defp parse_cell_amount(raw, field, currency) do
-    cleaned = raw |> String.trim() |> String.replace(",", "")
+    trimmed = String.trim(raw)
 
     cond do
-      cleaned == "" ->
+      trimmed == "" ->
         {:ok, 0}
 
-      String.starts_with?(cleaned, "-") or
-          (String.starts_with?(cleaned, "(") and String.ends_with?(cleaned, ")")) ->
+      String.starts_with?(trimmed, "-") or
+          (String.starts_with?(trimmed, "(") and String.ends_with?(trimmed, ")")) ->
         {:error, field, "Amount #{inspect(raw)} cannot be negative."}
 
-      not Regex.match?(~r/^\d+(?:\.\d+)?$/, cleaned) ->
+      String.contains?(trimmed, ",") and not Regex.match?(@grouped_amount, trimmed) ->
         {:error, field, "Malformed amount #{inspect(raw)}."}
 
       true ->
-        exponent = Currency.exponent(currency)
-        unit = Integer.pow(10, exponent)
+        cleaned = String.replace(trimmed, ",", "")
 
-        minor =
-          case String.split(cleaned, ".", parts: 2) do
-            [whole] ->
-              {:ok, String.to_integer(whole) * unit}
-
-            [whole, frac] when byte_size(frac) <= exponent ->
-              padded = String.pad_trailing(frac, exponent, "0")
-              {:ok, String.to_integer(whole) * unit + String.to_integer(padded)}
-
-            [_whole, _frac] ->
-              {:error, field,
-               "Amount #{inspect(raw)} exceeds #{exponent} decimal places for #{currency}."}
-          end
-
-        case minor do
-          {:ok, value} when value > @max_bigint_amount ->
-            {:error, field, "Amount #{inspect(raw)} exceeds the maximum supported amount."}
-
-          other ->
-            other
+        if not Regex.match?(~r/^\d+(?:\.\d+)?$/, cleaned) do
+          {:error, field, "Malformed amount #{inspect(raw)}."}
+        else
+          parse_clean_amount(cleaned, raw, field, currency)
         end
+    end
+  end
+
+  defp parse_clean_amount(cleaned, raw, field, currency) do
+    exponent = Currency.exponent(currency)
+    unit = Integer.pow(10, exponent)
+
+    minor =
+      case String.split(cleaned, ".", parts: 2) do
+        [whole] ->
+          {:ok, String.to_integer(whole) * unit}
+
+        [whole, frac] when byte_size(frac) <= exponent ->
+          padded = String.pad_trailing(frac, exponent, "0")
+          {:ok, String.to_integer(whole) * unit + String.to_integer(padded)}
+
+        [_whole, _frac] ->
+          {:error, field,
+           "Amount #{inspect(raw)} exceeds #{exponent} decimal places for #{currency}."}
+      end
+
+    case minor do
+      {:ok, value} when value > @max_bigint_amount ->
+        {:error, field, "Amount #{inspect(raw)} exceeds the maximum supported amount."}
+
+      other ->
+        other
     end
   end
 
@@ -754,15 +766,17 @@ defmodule QuantumBilling.Banking.CsvImporter do
   end
 
   defp normalize_reference(raw) do
-    case clean_text(raw) do
-      "" ->
+    cleaned = clean_text(raw)
+
+    cond do
+      cleaned == "" ->
         {:ok, nil}
 
-      ref when byte_size(ref) > 255 ->
+      String.length(cleaned) > 255 ->
         {:error, "Reference exceeds 255 characters."}
 
-      ref ->
-        {:ok, ref}
+      true ->
+        {:ok, cleaned}
     end
   end
 

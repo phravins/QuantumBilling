@@ -5,6 +5,12 @@ defmodule QuantumBilling.Banking.BankStatement do
   Stores import metadata, a SHA-256 file fingerprint, derived normalized
   `account_key`, non-sensitive account identification, row counts, and import
   status. Raw uploaded files are not persisted.
+
+  ## Known Limitations
+  - `account_key` is derived solely from normalized `bank_name` and
+    `account_last4` (`"<bank_name>:<last4>"`). Two distinct accounts at the same
+    bank sharing the same last 4 digits will share overlap-deduplication
+    history until a dedicated bank-account entity is introduced.
   """
   use Ecto.Schema
 

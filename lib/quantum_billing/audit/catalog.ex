@@ -209,7 +209,7 @@ defmodule QuantumBilling.Audit.Catalog do
   def record_path("RecurringProfile", _id, _details), do: "/recurring"
 
   def record_path(type, _id, _details) when type in ["BankStatement", "BankTransaction"],
-    do: "/invoices"
+    do: nil
 
   def record_path("Settings", id, _details) when is_binary(id), do: "/settings/#{id}"
   def record_path("TaxRate", _id, _details), do: "/settings/tax"

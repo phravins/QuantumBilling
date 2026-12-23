@@ -312,7 +312,10 @@ defmodule QuantumBilling.Banking.CsvImporterTest do
         {"", "", :amount},
         {"10.00", "20.00", :amount},
         {"abc", "", :debit},
-        {"", "1e5", :credit}
+        {"", "1e5", :credit},
+        {"", "1,2", :credit},
+        {"", "12,34,5", :credit},
+        {",", "", :debit}
       ]
 
       for {debit, credit, expected_field} <- cases do
@@ -324,6 +327,27 @@ defmodule QuantumBilling.Banking.CsvImporterTest do
         assert {:error, %{type: :invalid_rows, errors: [%{field: ^expected_field}]}} =
                  CsvImporter.parse(csv, @default_mapping)
       end
+    end
+
+    test "counts reference characters rather than UTF-8 bytes" do
+      ref_128 = String.duplicate("é", 128)
+      ref_256 = String.duplicate("é", 256)
+
+      ok_csv = """
+      Date,Description,Ref,Debit,Credit,Currency
+      2026-03-01,Multi-byte ref,#{ref_128},,100.00,INR
+      """
+
+      assert {:ok, %{transactions: [%{reference: ^ref_128}]}} =
+               CsvImporter.parse(ok_csv, @default_mapping)
+
+      too_long_csv = """
+      Date,Description,Ref,Debit,Credit,Currency
+      2026-03-01,Too long ref,#{ref_256},,100.00,INR
+      """
+
+      assert {:error, %{type: :invalid_rows, errors: [%{field: :reference}]}} =
+               CsvImporter.parse(too_long_csv, @default_mapping)
     end
   end
 

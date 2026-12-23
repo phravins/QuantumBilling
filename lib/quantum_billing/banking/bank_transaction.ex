@@ -80,7 +80,9 @@ defmodule QuantumBilling.Banking.BankTransaction do
     reference = fetch_attr(attrs, :reference) |> normalize_text()
 
     payload =
-      Enum.join([account_key, currency, direction, amount, date, description, reference], "|")
+      :erlang.term_to_binary(
+        {account_key, currency, direction, amount, date, description, reference}
+      )
 
     :crypto.hash(:sha256, payload) |> Base.encode16(case: :lower)
   end
@@ -111,8 +113,11 @@ defmodule QuantumBilling.Banking.BankTransaction do
       :status
     ])
     |> validate_length(:reference, max: 255)
-    |> validate_number(:amount, greater_than: 0)
-    |> validate_number(:occurrence_index, greater_than: 0)
+    |> validate_number(:amount, greater_than: 0, less_than_or_equal_to: 9_223_372_036_854_775_807)
+    |> validate_number(:occurrence_index,
+      greater_than: 0,
+      less_than_or_equal_to: 2_147_483_647
+    )
     |> validate_inclusion(:direction, @directions)
     |> validate_inclusion(:currency, Currency.codes(), message: "is not a supported currency")
     |> validate_inclusion(:status, @statuses)
