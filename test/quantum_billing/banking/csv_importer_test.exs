@@ -208,8 +208,8 @@ defmodule QuantumBilling.Banking.CsvImporterTest do
 
     test "rejects unknown mapping keys, unknown column names, out-of-bounds indices, and duplicate column assignments" do
       csv = """
-      Date,Description,Debit,Credit,Currency
-      2026-03-01,Test,,100.00,INR
+      Date,Description,Ref,Debit,Credit,Currency
+      2026-03-01,Test,R1,,100.00,INR
       """
 
       assert {:error, %{type: :invalid_mapping, unknown: [:unexpected_key]}} =
@@ -329,9 +329,10 @@ defmodule QuantumBilling.Banking.CsvImporterTest do
       end
     end
 
-    test "counts reference characters rather than UTF-8 bytes" do
+    test "counts reference codepoints rather than UTF-8 bytes or graphemes" do
       ref_128 = String.duplicate("é", 128)
       ref_256 = String.duplicate("é", 256)
+      ref_decomposed_256_cp = String.duplicate("e\u0301", 128)
 
       ok_csv = """
       Date,Description,Ref,Debit,Credit,Currency
@@ -341,13 +342,15 @@ defmodule QuantumBilling.Banking.CsvImporterTest do
       assert {:ok, %{transactions: [%{reference: ^ref_128}]}} =
                CsvImporter.parse(ok_csv, @default_mapping)
 
-      too_long_csv = """
-      Date,Description,Ref,Debit,Credit,Currency
-      2026-03-01,Too long ref,#{ref_256},,100.00,INR
-      """
+      for bad_ref <- [ref_256, ref_decomposed_256_cp] do
+        too_long_csv = """
+        Date,Description,Ref,Debit,Credit,Currency
+        2026-03-01,Too long ref,#{bad_ref},,100.00,INR
+        """
 
-      assert {:error, %{type: :invalid_rows, errors: [%{field: :reference}]}} =
-               CsvImporter.parse(too_long_csv, @default_mapping)
+        assert {:error, %{type: :invalid_rows, errors: [%{field: :reference}]}} =
+                 CsvImporter.parse(too_long_csv, @default_mapping)
+      end
     end
   end
 

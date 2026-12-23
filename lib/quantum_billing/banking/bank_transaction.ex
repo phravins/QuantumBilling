@@ -112,7 +112,7 @@ defmodule QuantumBilling.Banking.BankTransaction do
       :occurrence_index,
       :status
     ])
-    |> validate_length(:reference, max: 255)
+    |> validate_length(:reference, max: 255, count: :codepoints)
     |> validate_number(:amount, greater_than: 0, less_than_or_equal_to: 9_223_372_036_854_775_807)
     |> validate_number(:occurrence_index,
       greater_than: 0,

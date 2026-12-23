@@ -772,7 +772,7 @@ defmodule QuantumBilling.Banking.CsvImporter do
       cleaned == "" ->
         {:ok, nil}
 
-      String.length(cleaned) > 255 ->
+      length(String.to_charlist(cleaned)) > 255 ->
         {:error, "Reference exceeds 255 characters."}
 
       true ->
