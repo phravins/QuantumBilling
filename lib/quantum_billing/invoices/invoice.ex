@@ -119,6 +119,10 @@ defmodule QuantumBilling.Invoices.Invoice do
 
     field :status, :string, default: "Draft"
 
+    # Payment state, separate from `status` (which carries the e-invoice lifecycle).
+    # Server-set only, via the trusted map.
+    field :payment_status, :string, default: "unpaid"
+
     # Government e-invoice (IRP)
     field :irn, :string
     field :ack_number, :string
@@ -180,7 +184,7 @@ defmodule QuantumBilling.Invoices.Invoice do
   # Set only by the application (number, company snapshot, layout, status) and
   # passed as `trusted`, never read from params.
   @trusted ~w(invoice_number company_name company_address company_gstin company_state
-              status template_id layout_xml tax_regime prices_include_tax
+              status payment_status template_id layout_xml tax_regime prices_include_tax
               round_to_whole_units company_tax_number quotation_id company_name_ar
               company_address_ar company_vat_country payee_snapshot)a
 
@@ -202,6 +206,7 @@ defmodule QuantumBilling.Invoices.Invoice do
     |> validate_required([:invoice_date, :client_name])
     |> validate_inclusion(:invoice_type, @invoice_types)
     |> validate_inclusion(:status, @statuses)
+    |> validate_inclusion(:payment_status, ~w(unpaid partly_paid paid))
     |> validate_place_of_supply()
     |> validate_client_tax_number()
     |> validate_reverse_charge_buyer()

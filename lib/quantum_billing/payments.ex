@@ -73,6 +73,32 @@ defmodule QuantumBilling.Payments do
   def payable_amount(%Invoice{id: nil, grand_total: total}), do: total || 0
   def payable_amount(%Invoice{} = invoice), do: CreditNotes.creditable(invoice)
 
+  @doc """
+  The outstanding amount on an invoice, in minor units, from its payments.
+
+  `max(grand_total + debit notes - credit notes - (payments - refunds), 0)`.
+  """
+  def outstanding_amount(%Invoice{} = invoice) do
+    paid =
+      case invoice.id do
+        nil ->
+          0
+
+        id ->
+          (from p in QuantumBilling.Payments.InvoicePayment,
+            where: p.invoice_id == ^id,
+            select: coalesce(sum(p.amount), 0))
+          |> QuantumBilling.Repo.one()
+      end
+
+    base = CreditNotes.creditable(invoice)
+    max(base - (paid || 0), 0)
+  end
+
+  @doc "The server-set payment status of an invoice."
+  def payment_status(%Invoice{payment_status: status}) when is_binary(status), do: status
+  def payment_status(%Invoice{}), do: "unpaid"
+
   @doc "The settled balance, including the original total for legacy payment records."
   def settled_amount(%Invoice{} = invoice), do: invoice.settled_amount || invoice.grand_total || 0
 
@@ -597,6 +623,7 @@ defmodule QuantumBilling.Payments do
     changeset =
       Ecto.Changeset.change(invoice,
         status: "Paid",
+        payment_status: "paid",
         razorpay_payment_id: payment_id,
         settled_amount: payable_amount(invoice)
       )
