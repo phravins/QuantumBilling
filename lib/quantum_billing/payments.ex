@@ -487,6 +487,11 @@ defmodule QuantumBilling.Payments do
       {:ok, {:rejected, reason}} ->
         {:error, reason}
 
+      # A hand-recorded payment that lost to a webhook must not report success:
+      # its reference was never saved. The webhook path treats it as done.
+      {:ok, {:already_paid, _current}} when source == :external ->
+        {:error, :already_paid}
+
       {:ok, {:already_paid, current}} ->
         {:ok, current}
 
@@ -576,16 +581,19 @@ defmodule QuantumBilling.Payments do
           Repo.rollback(:invoice_not_found)
 
         invoice ->
-          case verify.(invoice) do
-            :ok -> settle_locked(invoice, payment_id, payment)
-            {:error, reason} -> {:rejected, reason}
+          # Only one caller can move the invoice to Paid. Every other caller
+          # reports it separately, so its side effects are skipped.
+          if invoice.status == "Paid" do
+            {:already_paid, invoice}
+          else
+            case verify.(invoice) do
+              :ok -> settle_locked(invoice, payment_id, payment)
+              {:error, reason} -> {:rejected, reason}
+            end
           end
       end
     end)
   end
-
-  defp settle_locked(%Invoice{status: "Paid"} = invoice, _payment_id, _payment),
-    do: {:already_paid, invoice}
 
   defp settle_locked(%Invoice{status: "Cancelled"}, _payment_id, _payment),
     do: Repo.rollback(:invoice_cancelled)
@@ -593,27 +601,42 @@ defmodule QuantumBilling.Payments do
   defp settle_locked(%Invoice{status: "Credited"}, _payment_id, _payment),
     do: Repo.rollback(:invoice_credited)
 
-  defp settle_locked(invoice, payment_id, payment) do
-    changeset =
-      Ecto.Changeset.change(invoice,
-        status: "Paid",
-        razorpay_payment_id: payment_id,
-        settled_amount: payable_amount(invoice)
+  defp settle_locked(%Invoice{} = invoice, payment_id, payment) do
+    now = DateTime.utc_now(:second)
+
+    # Guarded on the stored status as well: only the call that changes one row
+    # sends the receipt, webhook, notification and audit entry.
+    {count, _rows} =
+      Repo.update_all(
+        from(i in Invoice, where: i.id == ^invoice.id and i.status != "Paid"),
+        set: [
+          status: "Paid",
+          razorpay_payment_id: payment_id,
+          settled_amount: payable_amount(invoice),
+          updated_at: now
+        ]
       )
 
-    with {:ok, updated} <- Repo.update(changeset),
-         {:ok, _payment} <-
-           InvoicePayment.insert_settlement(
-             updated,
-             Map.put(payment, :paid_on, Compliance.local_date())
-           ) do
-      updated
-    else
-      {:error, %Ecto.Changeset{errors: [provider_payment_id: _]}} ->
-        Repo.rollback(:duplicate_payment)
+    case count do
+      1 ->
+        updated = Repo.get!(Invoice, invoice.id)
 
-      {:error, changeset} ->
-        Repo.rollback(changeset)
+        case InvoicePayment.insert_settlement(
+               updated,
+               Map.put(payment, :paid_on, Compliance.local_date())
+             ) do
+          {:ok, _payment} ->
+            updated
+
+          {:error, %Ecto.Changeset{errors: [provider_payment_id: _]}} ->
+            Repo.rollback(:duplicate_payment)
+
+          {:error, changeset} ->
+            Repo.rollback(changeset)
+        end
+
+      0 ->
+        {:already_paid, Repo.get!(Invoice, invoice.id)}
     end
   end
 end

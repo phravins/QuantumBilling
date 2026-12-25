@@ -72,6 +72,40 @@ defmodule QuantumBillingWeb.API.ActionsTest do
       assert json_response(conn, 409)["error"]["code"] == "cancelled"
     end
 
+    test "a payment that loses to a Razorpay webhook gets already_paid and keeps the payment id" do
+      {raw, _key} = api_key_fixture(["invoices:payments"])
+      invoice = invoice()
+
+      assert {:ok, _} =
+               QuantumBilling.Payments.process_razorpay_webhook(%{
+                 "event" => "payment.captured",
+                 "payload" => %{
+                   "payment" => %{
+                     "entity" => %{
+                       "id" => "pay_api_race",
+                       "amount" => 118_000,
+                       "currency" => "INR",
+                       "notes" => %{"invoice_number" => invoice.invoice_number}
+                     }
+                   }
+                 }
+               })
+
+      conn =
+        raw
+        |> api_conn()
+        |> api_post(~p"/api/v1/invoices/#{invoice.id}/payments", %{
+          "reference" => "NEFT-RACE",
+          "amount" => 118_000
+        })
+
+      assert json_response(conn, 409)["error"]["code"] == "already_paid"
+
+      paid = Repo.get!(Invoice, invoice.id)
+      assert paid.status == "Paid"
+      assert paid.razorpay_payment_id == "pay_api_race"
+    end
+
     test "refuses razorpay as the method of a payment recorded through the API" do
       {raw, _key} = api_key_fixture(["invoices:payments"])
       invoice = invoice()
