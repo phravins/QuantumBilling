@@ -176,8 +176,8 @@ defmodule QuantumBilling.Banking.CsvImporter do
 
       true ->
         with {:ok, text} <- decode_text(csv_bytes),
-             {:ok, raw_rows} <- strict_parse_csv(text) do
-          build_table(raw_rows, limit_rows)
+             {:ok, raw_rows} <- strict_parse_csv(text, limit_rows) do
+          build_table(raw_rows)
         end
     end
   end
@@ -216,12 +216,12 @@ defmodule QuantumBilling.Banking.CsvImporter do
     end
   end
 
-  defp strict_parse_csv(text) do
+  defp strict_parse_csv(text, limit_rows) do
     if String.trim(text) == "" do
       {:error, %{type: :empty_file, message: "The CSV file is empty."}}
     else
       sep = sniff_separator(text)
-      csv(text, sep, :start, [], [], [], 1, 1)
+      csv(text, sep, :start, [], [], [], 1, 1, limit_rows, nil, 0)
     end
   end
 
@@ -256,26 +256,111 @@ defmodule QuantumBilling.Banking.CsvImporter do
   # - :plain  -> inside an unquoted field
   # - :quoted -> inside a quoted field (started at `quote_row`)
   # - :closed -> immediately after closing quote; only separator, newline, or EOF allowed
-  defp csv(<<?", ?", rest::binary>>, sep, :quoted, field, row, rows, line, quote_row),
-    do: csv(rest, sep, :quoted, [?" | field], row, rows, line, quote_row)
+  defp csv(
+         <<?", ?", rest::binary>>,
+         sep,
+         :quoted,
+         field,
+         row,
+         rows,
+         line,
+         quote_row,
+         limit,
+         hw,
+         cnt
+       ),
+       do: csv(rest, sep, :quoted, [?" | field], row, rows, line, quote_row, limit, hw, cnt)
 
-  defp csv(<<?", rest::binary>>, sep, :quoted, field, row, rows, line, _quote_row),
-    do: csv(rest, sep, :closed, field, row, rows, line, line)
+  defp csv(
+         <<?", rest::binary>>,
+         sep,
+         :quoted,
+         field,
+         row,
+         rows,
+         line,
+         _quote_row,
+         limit,
+         hw,
+         cnt
+       ),
+       do: csv(rest, sep, :closed, field, row, rows, line, line, limit, hw, cnt)
 
-  defp csv(<<?\r, ?\n, rest::binary>>, sep, :quoted, field, row, rows, line, quote_row),
-    do: csv(rest, sep, :quoted, [?\n, ?\r | field], row, rows, line + 1, quote_row)
+  defp csv(
+         <<?\r, ?\n, rest::binary>>,
+         sep,
+         :quoted,
+         field,
+         row,
+         rows,
+         line,
+         quote_row,
+         limit,
+         hw,
+         cnt
+       ),
+       do:
+         csv(
+           rest,
+           sep,
+           :quoted,
+           [?\n, ?\r | field],
+           row,
+           rows,
+           line + 1,
+           quote_row,
+           limit,
+           hw,
+           cnt
+         )
 
-  defp csv(<<byte, rest::binary>>, sep, :quoted, field, row, rows, line, quote_row)
+  defp csv(
+         <<byte, rest::binary>>,
+         sep,
+         :quoted,
+         field,
+         row,
+         rows,
+         line,
+         quote_row,
+         limit,
+         hw,
+         cnt
+       )
        when byte in [?\n, ?\r],
-       do: csv(rest, sep, :quoted, [byte | field], row, rows, line + 1, quote_row)
+       do: csv(rest, sep, :quoted, [byte | field], row, rows, line + 1, quote_row, limit, hw, cnt)
 
-  defp csv(<<byte, rest::binary>>, sep, :quoted, field, row, rows, line, quote_row),
-    do: csv(rest, sep, :quoted, [byte | field], row, rows, line, quote_row)
+  defp csv(
+         <<byte, rest::binary>>,
+         sep,
+         :quoted,
+         field,
+         row,
+         rows,
+         line,
+         quote_row,
+         limit,
+         hw,
+         cnt
+       ),
+       do: csv(rest, sep, :quoted, [byte | field], row, rows, line, quote_row, limit, hw, cnt)
 
-  defp csv(<<?", rest::binary>>, sep, :start, field, row, rows, line, _quote_row),
-    do: csv(rest, sep, :quoted, field, row, rows, line, line)
+  defp csv(<<?", rest::binary>>, sep, :start, field, row, rows, line, _quote_row, limit, hw, cnt),
+    do: csv(rest, sep, :quoted, field, row, rows, line, line, limit, hw, cnt)
 
-  defp csv(<<?", _rest::binary>>, _sep, _state, _field, _row, _rows, line, _quote_row) do
+  defp csv(
+         <<?", _rest::binary>>,
+         _sep,
+         _state,
+         _field,
+         _row,
+         _rows,
+         line,
+         _quote_row,
+         _limit,
+         _hw,
+         _cnt
+       ) do
     {:error,
      %{
        type: :malformed_csv,
@@ -284,18 +369,67 @@ defmodule QuantumBilling.Banking.CsvImporter do
      }}
   end
 
-  defp csv(<<sep, rest::binary>>, sep, _state, field, row, rows, line, quote_row),
-    do: csv(rest, sep, :start, [], [cell(field) | row], rows, line, quote_row)
+  defp csv(<<sep, rest::binary>>, sep, _state, field, row, rows, line, quote_row, limit, hw, cnt),
+    do: csv(rest, sep, :start, [], [cell(field) | row], rows, line, quote_row, limit, hw, cnt)
 
-  defp csv(<<?\r, ?\n, rest::binary>>, sep, _state, field, row, rows, line, _quote_row),
-    do: csv(rest, sep, :start, [], [], [{line, end_row(field, row)} | rows], line + 1, line + 1)
+  defp csv(
+         <<?\r, ?\n, rest::binary>>,
+         sep,
+         _state,
+         field,
+         row,
+         rows,
+         line,
+         _quote_row,
+         limit,
+         hw,
+         cnt
+       ) do
+    case push_row(end_row(field, row), line, rows, limit, hw, cnt) do
+      {:ok, new_rows, new_hw, new_cnt} ->
+        csv(rest, sep, :start, [], [], new_rows, line + 1, line + 1, limit, new_hw, new_cnt)
 
-  defp csv(<<byte, rest::binary>>, sep, _state, field, row, rows, line, _quote_row)
-       when byte in [?\n, ?\r],
-       do:
-         csv(rest, sep, :start, [], [], [{line, end_row(field, row)} | rows], line + 1, line + 1)
+      {:error, _} = err ->
+        err
+    end
+  end
 
-  defp csv(<<_byte, _rest::binary>>, _sep, :closed, _field, _row, _rows, line, _quote_row) do
+  defp csv(
+         <<byte, rest::binary>>,
+         sep,
+         _state,
+         field,
+         row,
+         rows,
+         line,
+         _quote_row,
+         limit,
+         hw,
+         cnt
+       )
+       when byte in [?\n, ?\r] do
+    case push_row(end_row(field, row), line, rows, limit, hw, cnt) do
+      {:ok, new_rows, new_hw, new_cnt} ->
+        csv(rest, sep, :start, [], [], new_rows, line + 1, line + 1, limit, new_hw, new_cnt)
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  defp csv(
+         <<_byte, _rest::binary>>,
+         _sep,
+         :closed,
+         _field,
+         _row,
+         _rows,
+         line,
+         _quote_row,
+         _limit,
+         _hw,
+         _cnt
+       ) do
     {:error,
      %{
        type: :malformed_csv,
@@ -304,10 +438,22 @@ defmodule QuantumBilling.Banking.CsvImporter do
      }}
   end
 
-  defp csv(<<byte, rest::binary>>, sep, _plain, field, row, rows, line, quote_row),
-    do: csv(rest, sep, :plain, [byte | field], row, rows, line, quote_row)
+  defp csv(
+         <<byte, rest::binary>>,
+         sep,
+         _plain,
+         field,
+         row,
+         rows,
+         line,
+         quote_row,
+         limit,
+         hw,
+         cnt
+       ),
+       do: csv(rest, sep, :plain, [byte | field], row, rows, line, quote_row, limit, hw, cnt)
 
-  defp csv(<<>>, _sep, :quoted, _field, _row, _rows, _line, quote_row) do
+  defp csv(<<>>, _sep, :quoted, _field, _row, _rows, _line, quote_row, _limit, _hw, _cnt) do
     {:error,
      %{
        type: :malformed_csv,
@@ -316,36 +462,55 @@ defmodule QuantumBilling.Banking.CsvImporter do
      }}
   end
 
-  defp csv(<<>>, _sep, _state, [], [], rows, _line, _quote_row),
+  defp csv(<<>>, _sep, _state, [], [], rows, _line, _quote_row, _limit, _hw, _cnt),
     do: {:ok, Enum.reverse(rows)}
 
-  defp csv(<<>>, _sep, _state, field, row, rows, line, _quote_row),
-    do: {:ok, Enum.reverse([{line, end_row(field, row)} | rows])}
+  defp csv(<<>>, _sep, _state, field, row, rows, line, _quote_row, limit, hw, cnt) do
+    case push_row(end_row(field, row), line, rows, limit, hw, cnt) do
+      {:ok, new_rows, _new_hw, _new_cnt} -> {:ok, Enum.reverse(new_rows)}
+      {:error, _} = err -> err
+    end
+  end
+
+  defp push_row(cells, line, rows, _limit, nil, cnt) do
+    if Enum.all?(cells, &(&1 == "")) do
+      {:ok, rows, nil, cnt}
+    else
+      {:ok, [{line, cells} | rows], length(cells), cnt}
+    end
+  end
+
+  defp push_row(cells, line, rows, limit, hw, cnt) do
+    cond do
+      cells == [""] ->
+        {:ok, rows, hw, cnt}
+
+      length(cells) == hw and Enum.all?(cells, &(&1 == "")) ->
+        {:ok, rows, hw, cnt}
+
+      cnt + 1 > limit ->
+        {:error,
+         %{
+           type: :too_many_rows,
+           message: "The CSV file exceeds the #{limit} row limit."
+         }}
+
+      true ->
+        {:ok, [{line, cells} | rows], hw, cnt + 1}
+    end
+  end
 
   defp cell(field), do: field |> Enum.reverse() |> IO.iodata_to_binary() |> String.trim()
   defp end_row(field, row), do: Enum.reverse([cell(field) | row])
 
-  defp build_table(raw_rows, limit_rows) do
-    non_blank_rows =
-      Enum.reject(raw_rows, fn {_line, cells} -> Enum.all?(cells, &(&1 == "")) end)
-
-    case non_blank_rows do
+  defp build_table(raw_rows) do
+    case raw_rows do
       [] ->
         {:error, %{type: :empty_file, message: "The CSV file is empty."}}
 
       [{_header_line, _headers}] ->
         {:error,
          %{type: :no_data_rows, message: "The CSV file has a header row but no transactions."}}
-
-      [{_header_line, headers} | data_rows] when length(data_rows) > limit_rows ->
-        _ = headers
-
-        {:error,
-         %{
-           type: :too_many_rows,
-           message:
-             "The CSV file has #{length(data_rows)} rows, exceeding the #{limit_rows} row limit."
-         }}
 
       [{_header_line, headers} | data_rows] ->
         {:ok, %{headers: Enum.map(headers, &clean_text/1), rows: data_rows}}

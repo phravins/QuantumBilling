@@ -596,5 +596,39 @@ defmodule QuantumBilling.BankingTest do
 
       assert Enum.any?(Audit.list_audit_logs(), &(&1.action == "bank_statement_imported"))
     end
+
+    test "BankStatement validates filename, account_label, and bank_name length by codepoints" do
+      composed_120 = String.duplicate("é", 120)
+      decomposed_120 = String.duplicate("e\u0301", 120)
+
+      valid_cs =
+        BankStatement.changeset(
+          %BankStatement{},
+          %{
+            filename: String.duplicate("é", 255),
+            account_label: composed_120,
+            bank_name: composed_120,
+            currency: "INR"
+          },
+          statement_trusted()
+        )
+
+      assert valid_cs.valid?
+
+      invalid_cs =
+        BankStatement.changeset(
+          %BankStatement{},
+          %{
+            filename: String.duplicate("e\u0301", 255),
+            account_label: decomposed_120,
+            bank_name: decomposed_120,
+            currency: "INR"
+          },
+          statement_trusted()
+        )
+
+      refute invalid_cs.valid?
+      assert %{filename: [_], account_label: [_], bank_name: [_]} = errors_on(invalid_cs)
+    end
   end
 end

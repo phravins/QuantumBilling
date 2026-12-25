@@ -510,5 +510,52 @@ defmodule QuantumBilling.Banking.CsvImporterTest do
       assert stmt.currency == "INR"
       assert stmt.imported_rows == 1
     end
+
+    test "rejects all-empty rows whose column width differs from the header while skipping header-width empty rows" do
+      csv_with_short_empty_row = """
+      Date,Description,Ref,Debit,Credit,Currency
+      2026-03-01,Valid Row,R1,,100.00,INR
+      ,
+      """
+
+      assert {:error, %{type: :invalid_rows, errors: [%{row: 3}]}} =
+               CsvImporter.parse(csv_with_short_empty_row, @default_mapping)
+
+      csv_with_header_width_empty_row = """
+      Date,Description,Ref,Debit,Credit,Currency
+      2026-03-01,Valid Row,R1,,100.00,INR
+      ,,,,,
+
+      """
+
+      assert {:ok, %{total_rows: 1}} =
+               CsvImporter.parse(csv_with_header_width_empty_row, @default_mapping)
+    end
+
+    test "enforces max_rows during tokenization for both parse/3 and parse_headers/2 without counting blank rows" do
+      csv = """
+      Date,Description,Ref,Debit,Credit,Currency
+
+      2026-03-01,Row 1,R1,,100.00,INR
+      ,,,,,
+      2026-03-02,Row 2,R2,,200.00,INR
+      """
+
+      assert {:ok, %{total_rows: 2}} = CsvImporter.parse(csv, @default_mapping, max_rows: 2)
+      assert {:ok, %{total_rows: 2}} = CsvImporter.parse_headers(csv, max_rows: 2)
+
+      csv_over_limit =
+        csv <>
+          """
+          2026-03-03,Row 3,R3,,300.00,INR
+          "unclosed quote on row 4 would fail if tokenizer didn't stop early
+          """
+
+      assert {:error, %{type: :too_many_rows}} =
+               CsvImporter.parse(csv_over_limit, @default_mapping, max_rows: 2)
+
+      assert {:error, %{type: :too_many_rows}} =
+               CsvImporter.parse_headers(csv_over_limit, max_rows: 2)
+    end
   end
 end

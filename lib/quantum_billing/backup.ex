@@ -235,6 +235,8 @@ defmodule QuantumBilling.Backup do
   def stream_json(fun, acc) when is_function(fun, 2) do
     Repo.transaction(
       fn ->
+        set_repeatable_read!()
+
         acc = fun.(header(), acc)
 
         acc =
@@ -260,6 +262,16 @@ defmodule QuantumBilling.Backup do
       end,
       timeout: :infinity
     )
+  end
+
+  defp set_repeatable_read! do
+    # In production/dev, stream_json/2 opens a fresh top-level transaction, so
+    # REPEATABLE READ gives all section cursors one consistent snapshot.
+    # Under Ecto.Adapters.SQL.Sandbox in tests, the test is already inside an
+    # outer transaction with prior setup queries, where Postgres rejects 25001.
+    if Repo.config()[:pool] != Ecto.Adapters.SQL.Sandbox do
+      Repo.query!("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+    end
   end
 
   defp exported(ComplianceTask), do: where(ComplianceTask, [t], not t.private)

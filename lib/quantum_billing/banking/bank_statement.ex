@@ -84,9 +84,9 @@ defmodule QuantumBilling.Banking.BankStatement do
     |> normalize_fields()
     |> put_account_key()
     |> validate_required([:filename, :file_fingerprint, :currency, :status, :imported_at])
-    |> validate_length(:filename, max: 255)
-    |> validate_length(:account_label, max: 120)
-    |> validate_length(:bank_name, max: 120)
+    |> validate_length(:filename, max: 255, count: :codepoints)
+    |> validate_length(:account_label, max: 120, count: :codepoints)
+    |> validate_length(:bank_name, max: 120, count: :codepoints)
     |> validate_format(:account_last4, ~r/^[0-9]{4}$/,
       message: "must be the last 4 digits of the account number"
     )
