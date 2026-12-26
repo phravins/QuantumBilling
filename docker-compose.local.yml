@@ -1,0 +1,28 @@
+# Local development database only. The root docker-compose.yml is the
+# production-style stack (app, migrations and database); use this file when you
+# want PostgreSQL 16 on localhost:5432 without installing it natively.
+#
+#   docker compose -f docker-compose.local.yml up -d
+#
+# Values come from .env or the shell. The defaults match a fresh local setup.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${DB_NAME:-quantum_billing_dev}
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    volumes:
+      - local_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  local_postgres_data:

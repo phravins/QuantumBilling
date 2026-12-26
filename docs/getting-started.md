@@ -26,6 +26,27 @@ mix --version
 psql --version
 ```
 
+## Local PostgreSQL with Docker (optional)
+
+If PostgreSQL 16 is not installed, you can run it in Docker. The repository root's `docker-compose.yml` is the production-style stack (app, migrations and database); for local development use `docker-compose.local.yml`, which starts only PostgreSQL 16 on port 5432 with a named data volume.
+
+```bash
+docker compose -f docker-compose.local.yml up -d
+```
+
+The container reads `DB_USERNAME`, `DB_PASSWORD`, `DB_NAME` and `DB_PORT` from `.env` or your shell. The defaults are `postgres`, `postgres`, `quantum_billing_dev` and `5432`. In `.env` set:
+
+```dotenv
+DB_HOSTNAME=localhost
+DB_PORT=5432
+DB_USERNAME=postgres
+DB_PASSWORD=postgres
+DB_NAME=quantum_billing_dev
+DB_NAME_TEST=quantum_billing_test
+```
+
+The official `postgres:16-alpine` image includes `pg_trgm`. Complete the secret-key portion of step 1 (`SECRET_KEY_BASE`, `TOTP_ENCRYPTION_KEY`, and `SECRETS_ENCRYPTION_KEY`) before continuing, then run the native setup from step 2 below. `mix ecto.create` (step 3) creates the development database (`DB_NAME`, default `quantum_billing_dev`); the test database (`DB_NAME_TEST`, default `quantum_billing_test`) is created automatically when you run `mix test`, which runs `ecto.create` under `MIX_ENV=test`. Likewise, `mix ecto.migrate` (step 3) applies public and tenant migrations to the development database, while `mix test` applies them to the test database. Stop the container with `docker compose -f docker-compose.local.yml down`; add `-v` only when you want to delete the stored database data.
+
 ## Native development setup
 
 ### 1. Configure `.env`
