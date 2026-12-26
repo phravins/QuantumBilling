@@ -107,6 +107,19 @@ defmodule QuantumBillingWeb.SettingsLive.WebhooksTest do
       refute Repo.get(Endpoint, endpoint.id)
     end
 
+    # Event types hold dots, so the ids are matched as attributes: in an `#id`
+    # selector a dot would start a class.
+    test "offers every event type, each with a description", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/webhooks")
+
+      for type <- Webhooks.event_types() do
+        assert has_element?(view, ~s(input[id="event-#{type}"])), "#{type} is not offered"
+
+        assert has_element?(view, ~s([id="event-#{type}-description"]), ~r/\S/),
+               "no description for #{type}"
+      end
+    end
+
     test "the settings menu links to it", %{conn: conn} do
       {:ok, _view, html} = live(conn, ~p"/settings")
 

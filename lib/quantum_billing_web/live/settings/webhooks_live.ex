@@ -297,7 +297,12 @@ defmodule QuantumBillingWeb.SettingsLive.Webhooks do
                 />
                 <span class="min-w-0">
                   <span class="block font-mono text-xs">{type}</span>
-                  <span class="block text-xs text-base-content/60">{@event_descriptions[type]}</span>
+                  <span
+                    id={"event-#{type}-description"}
+                    class="block text-xs text-base-content/60"
+                  >
+                    {@event_descriptions[type]}
+                  </span>
                 </span>
               </label>
             </div>
