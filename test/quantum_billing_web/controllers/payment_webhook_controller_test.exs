@@ -1,11 +1,16 @@
 defmodule QuantumBillingWeb.PaymentWebhookControllerTest do
   use QuantumBillingWeb.ConnCase, async: false
+  use Oban.Testing, repo: QuantumBilling.Repo
 
+  import Ecto.Query
+
+  alias QuantumBilling.AccountsFixtures
   alias QuantumBilling.Invoices.Invoice
   alias QuantumBilling.Payments.RazorpayClient
   alias QuantumBilling.RateLimiter
   alias QuantumBilling.Repo
   alias QuantumBilling.Webhooks
+  alias QuantumBilling.Workers.{EmailWorker, WebhookDeliveryWorker}
 
   @secret "whsec_for_tests"
   @other_secret "whsec_firm_two_only"
@@ -81,6 +86,16 @@ defmodule QuantumBillingWeb.PaymentWebhookControllerTest do
     after
       0 -> :ok
     end
+  end
+
+  defp endpoint_subscribed(events) do
+    {:ok, endpoint, _secret} =
+      Webhooks.create_endpoint(
+        %{"url" => "https://erp.example.test/hooks", "events" => events},
+        AccountsFixtures.owner_fixture()
+      )
+
+    endpoint
   end
 
   # Stores `secret` as the current business's own Razorpay webhook secret.
@@ -169,12 +184,19 @@ defmodule QuantumBillingWeb.PaymentWebhookControllerTest do
     assert Webhooks.get_event("razorpay", "evt_7005")
   end
 
-  test "an event for an unknown invoice is reported, not silently accepted", %{conn: conn} do
+  test "an event for an unknown invoice is rejected with 200 and recorded as rejected", %{
+    conn: conn
+  } do
     body = Jason.encode!(payload("INV-DOES-NOT-EXIST"))
 
     conn = post_signed(conn, body, event_id: "evt_missing")
 
-    assert json_response(conn, 422)["reason"] =~ "invoice_not_found"
+    assert json_response(conn, 200)["status"] == "rejected"
+    assert json_response(conn, 200)["reason"] =~ "invoice_not_found"
+    assert %{status: "rejected"} = Webhooks.get_event("razorpay", "evt_missing")
+
+    second = post_signed(build_conn(), body, event_id: "evt_missing")
+    assert json_response(second, 200)["message"] == "Already processed"
   end
 
   test "the signature is checked against the bytes that were sent", %{conn: conn} do
@@ -210,7 +232,9 @@ defmodule QuantumBillingWeb.PaymentWebhookControllerTest do
 
     conn = post_signed(conn, body, event_id: "evt_7011")
 
-    assert json_response(conn, 422)["reason"] == "invoice_cancelled"
+    assert json_response(conn, 200)["status"] == "rejected"
+    assert json_response(conn, 200)["reason"] == "invoice_cancelled"
+    assert %{status: "rejected"} = Webhooks.get_event("razorpay", "evt_7011")
     assert Repo.get(Invoice, invoice.id).status == "Cancelled"
   end
 
@@ -225,8 +249,147 @@ defmodule QuantumBillingWeb.PaymentWebhookControllerTest do
 
     conn = post_signed(conn, body, event_id: "evt_7010")
 
-    assert json_response(conn, 422)["reason"] == "amount_mismatch"
+    assert json_response(conn, 200)["status"] == "rejected"
+    assert json_response(conn, 200)["reason"] == "amount_mismatch"
+    assert %{status: "rejected"} = Webhooks.get_event("razorpay", "evt_7010")
     assert Repo.get(Invoice, invoice.id).status == "Draft"
+  end
+
+  test "a crash after the invoice update rolls back; the retry marks it paid once", %{conn: conn} do
+    invoice =
+      invoice_fixture("INV-7020")
+      |> Ecto.Changeset.change(client_email: "buyer@example.com")
+      |> Repo.update!()
+
+    endpoint_subscribed(["invoice.paid"])
+
+    Repo.query!(
+      "CREATE OR REPLACE FUNCTION biz_1.fail_email_insert() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'simulated crash'; END; $$ LANGUAGE plpgsql"
+    )
+
+    Repo.query!(
+      "CREATE TRIGGER fail_email_insert BEFORE INSERT ON biz_1.email_deliveries FOR EACH ROW EXECUTE FUNCTION biz_1.fail_email_insert()"
+    )
+
+    body = Jason.encode!(payload(invoice.invoice_number))
+
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      assert_raise Postgrex.Error, fn ->
+        post_signed(conn, body, event_id: "evt_7020")
+      end
+
+      assert Repo.get(Invoice, invoice.id).status == "Draft"
+      assert Webhooks.get_event("razorpay", "evt_7020") == nil
+      assert Repo.aggregate(QuantumBilling.Webhooks.Delivery, :count) == 0
+      assert all_enqueued() == []
+
+      refute Repo.exists?(
+               from l in QuantumBilling.Audit.AuditLog,
+                 where: l.action == "payment_received"
+             )
+
+      Repo.query!("DROP TRIGGER fail_email_insert ON biz_1.email_deliveries")
+      Repo.query!("DROP FUNCTION biz_1.fail_email_insert()")
+
+      retry = post_signed(build_conn(), body, event_id: "evt_7020")
+      assert json_response(retry, 200)["status"] == "success"
+      assert Repo.get(Invoice, invoice.id).status == "Paid"
+      assert %{status: "processed"} = Webhooks.get_event("razorpay", "evt_7020")
+
+      assert [%{args: %{"kind" => "payment_receipt"}}] = all_enqueued(worker: EmailWorker)
+
+      assert [%{args: %{"delivery_id" => delivery_id}}] =
+               all_enqueued(worker: WebhookDeliveryWorker)
+
+      assert Repo.get!(QuantumBilling.Webhooks.Delivery, delivery_id).event_type ==
+               "invoice.paid"
+    end)
+  end
+
+  test "two rejected events for the same payment both commit with one notification", %{
+    conn: conn
+  } do
+    invoice = invoice_fixture("INV-7021")
+    {:ok, _cancelled} = QuantumBilling.Invoices.cancel_invoice(invoice, "Duplicate order")
+
+    link_body =
+      invoice.invoice_number
+      |> payload()
+      |> put_in(["payload", "payment", "entity", "id"], "pay_same_7021")
+      |> Jason.encode!()
+
+    captured_body =
+      Jason.encode!(%{
+        "event" => "payment.captured",
+        "payload" => %{
+          "payment" => %{
+            "entity" => %{
+              "id" => "pay_same_7021",
+              "amount" => 1_180_000,
+              "currency" => "INR",
+              "notes" => %{"invoice_number" => invoice.invoice_number}
+            }
+          }
+        }
+      })
+
+    first = post_signed(conn, link_body, event_id: "evt_dup_a")
+    second = post_signed(build_conn(), captured_body, event_id: "evt_dup_b")
+
+    assert json_response(first, 200)["status"] == "rejected"
+    assert json_response(first, 200)["reason"] == "invoice_cancelled"
+    assert json_response(second, 200)["status"] == "rejected"
+    assert json_response(second, 200)["reason"] == "invoice_cancelled"
+
+    assert %{status: "rejected"} = Webhooks.get_event("razorpay", "evt_dup_a")
+    assert %{status: "rejected"} = Webhooks.get_event("razorpay", "evt_dup_b")
+
+    notifications =
+      Repo.all(
+        from n in QuantumBilling.Notifications.Notification,
+          where: n.title == "Payment received for cancelled INV-7021"
+      )
+
+    assert length(notifications) == 1
+  end
+
+  test "a captured payment with no invoice reference is ignored with 200", %{conn: conn} do
+    body =
+      Jason.encode!(%{
+        "event" => "payment.captured",
+        "payload" => %{
+          "payment" => %{
+            "entity" => %{"id" => "pay_other", "amount" => 5000, "currency" => "INR"}
+          }
+        }
+      })
+
+    conn = post_signed(conn, body, event_id: "evt_ignored")
+
+    assert json_response(conn, 200)["status"] == "ignored"
+    assert %{status: "ignored"} = Webhooks.get_event("razorpay", "evt_ignored")
+  end
+
+  test "a processed event redelivered adds no second receipt or webhook", %{conn: conn} do
+    invoice =
+      invoice_fixture("INV-7022")
+      |> Ecto.Changeset.change(client_email: "buyer@example.com")
+      |> Repo.update!()
+
+    endpoint_subscribed(["invoice.paid"])
+    body = Jason.encode!(payload(invoice.invoice_number))
+
+    Oban.Testing.with_testing_mode(:manual, fn ->
+      first = post_signed(conn, body, event_id: "evt_7022")
+      assert json_response(first, 200)["status"] == "success"
+
+      second = post_signed(build_conn(), body, event_id: "evt_7022")
+      assert json_response(second, 200)["message"] == "Already processed"
+
+      assert [%{args: %{"kind" => "payment_receipt"}}] = all_enqueued(worker: EmailWorker)
+      assert [_one] = all_enqueued(worker: WebhookDeliveryWorker)
+      assert Repo.aggregate(QuantumBilling.Webhooks.Delivery, :count) == 1
+    end)
   end
 
   test "the ledger keeps no payer details, and stores the event encrypted", %{conn: conn} do

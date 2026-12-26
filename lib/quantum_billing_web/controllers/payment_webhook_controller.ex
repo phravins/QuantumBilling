@@ -18,6 +18,7 @@ defmodule QuantumBillingWeb.PaymentWebhookController do
   require Logger
 
   alias QuantumBilling.Businesses
+  alias QuantumBilling.Events
   alias QuantumBilling.Payments
   alias QuantumBilling.Payments.RazorpayClient
   alias QuantumBilling.RateLimiter
@@ -69,35 +70,78 @@ defmodule QuantumBillingWeb.PaymentWebhookController do
   defp process(conn, params) do
     event_id = event_id(conn, params)
 
-    # Trimmed of payer details, and encrypted at rest by the ledger itself.
-    case Webhooks.claim("razorpay", event_id, %{
-           event_type: params["event"],
-           payload: Payments.webhook_record(params)
-         }) do
-      {:duplicate, _event} ->
-        # Acknowledged, or the provider retries for ever.
-        conn |> put_status(:ok) |> json(%{status: "ok", message: "Already processed"})
+    # Claiming the event and handling it share one transaction. A crash rolls
+    # the claim back, so the provider's retry is processed instead of being
+    # reported as a duplicate. Broadcasts wait until the commit.
+    result =
+      Events.defer(fn ->
+        Repo.transaction(fn ->
+          # Trimmed of payer details, and encrypted at rest by the ledger itself.
+          case Webhooks.claim("razorpay", event_id, %{
+                 event_type: params["event"],
+                 payload: Payments.webhook_record(params)
+               }) do
+            {:duplicate, _event} ->
+              :duplicate
 
-      {:ok, event} ->
-        case Payments.process_razorpay_webhook(params) do
-          {:ok, _result} ->
-            conn |> put_status(:ok) |> json(%{status: "success"})
+            {:error, changeset} ->
+              Repo.rollback({:record_failed, changeset})
 
-          {:error, reason} ->
-            _ = Webhooks.finish(event, "failed", inspect(reason))
+            {:ok, event} ->
+              case Payments.process_razorpay_webhook(params) do
+                {:ok, :ignored} ->
+                  _ = Webhooks.finish(event, "ignored")
+                  :ignored
 
-            Logger.warning("[PaymentWebhook] #{params["event"]} failed: #{inspect(reason)}")
+                {:ok, _result} ->
+                  :processed
 
-            conn
-            |> put_status(:unprocessable_entity)
-            |> json(%{status: "error", reason: to_string(reason)})
-        end
+                {:error, reason} ->
+                  # A returned error is a permanent rejection (amount, currency,
+                  # link or invoice mismatch). Commit it and answer 200 so the
+                  # provider stops retrying.
+                  _ = Webhooks.finish(event, "rejected", inspect(reason))
+                  {:rejected, reason}
+              end
+          end
+        end)
+      end)
 
-      {:error, _changeset} ->
-        conn
-        |> put_status(:unprocessable_entity)
-        |> json(%{status: "error", reason: "event could not be recorded"})
-    end
+    respond(conn, params, result)
+  end
+
+  defp respond(conn, _params, {:ok, :duplicate}) do
+    conn |> put_status(:ok) |> json(%{status: "ok", message: "Already processed"})
+  end
+
+  defp respond(conn, _params, {:ok, :processed}) do
+    conn |> put_status(:ok) |> json(%{status: "success"})
+  end
+
+  defp respond(conn, _params, {:ok, :ignored}) do
+    conn |> put_status(:ok) |> json(%{status: "ignored"})
+  end
+
+  defp respond(conn, params, {:ok, {:rejected, reason}}) do
+    Logger.warning("[PaymentWebhook] #{params["event"]} rejected: #{inspect(reason)}")
+
+    conn
+    |> put_status(:ok)
+    |> json(%{status: "rejected", reason: to_string(reason)})
+  end
+
+  defp respond(conn, _params, {:error, {:record_failed, _changeset}}) do
+    conn
+    |> put_status(:unprocessable_entity)
+    |> json(%{status: "error", reason: "event could not be recorded"})
+  end
+
+  defp respond(conn, _params, {:error, reason}) do
+    Logger.error("[PaymentWebhook] transaction failed: #{inspect(reason)}")
+
+    conn
+    |> put_status(:unprocessable_entity)
+    |> json(%{status: "error", reason: "event could not be recorded"})
   end
 
   # The provider's event id, or a digest of the body.

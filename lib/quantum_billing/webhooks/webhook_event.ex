@@ -7,7 +7,7 @@ defmodule QuantumBilling.Webhooks.WebhookEvent do
 
   import Ecto.Changeset
 
-  @statuses ~w(processed ignored failed)
+  @statuses ~w(processed ignored rejected failed)
 
   schema "webhook_events" do
     field :provider, :string

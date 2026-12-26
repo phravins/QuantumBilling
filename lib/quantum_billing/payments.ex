@@ -261,20 +261,27 @@ defmodule QuantumBilling.Payments do
     payment = get_in(payload, ["payment", "entity"]) || %{}
     received = %{amount: payment["amount"], currency: payment["currency"]}
 
-    with number when is_binary(number) <- captured_invoice_number(payment),
-         %Invoice{} = invoice <- invoice_for_payment(number) do
-      payment_id = payment["id"]
+    case captured_invoice_number(payment) do
+      nil ->
+        {:ok, :ignored}
 
-      settle_payment(
-        invoice,
-        payment_id,
-        :razorpay,
-        [],
-        &verify_payment(&1, received, payment_id),
-        received
-      )
-    else
-      _not_found -> {:error, :invoice_not_found}
+      number ->
+        case invoice_for_payment(number) do
+          %Invoice{} = invoice ->
+            payment_id = payment["id"]
+
+            settle_payment(
+              invoice,
+              payment_id,
+              :razorpay,
+              [],
+              &verify_payment(&1, received, payment_id),
+              received
+            )
+
+          nil ->
+            {:error, :invoice_not_found}
+        end
     end
   end
 
