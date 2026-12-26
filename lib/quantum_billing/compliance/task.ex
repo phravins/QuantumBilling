@@ -67,24 +67,25 @@ defmodule QuantumBilling.Compliance.Task do
     |> reset_reminder()
   end
 
-
   # The recurrence anchor is the intended day of the month, not the clamped
   # day of an occurrence (e.g. 31 -> February 28 -> March 31).
-  # Editing the due date starts the series from the newly selected day.
+  # Editing the due date starts the series from the newly selected day. A
+  # weekly series lands on a new day each week, so a task that is or was
+  # weekly takes the day it is due now: switching it to monthly then repeats
+  # on that day, not the day the weekly series started on.
   defp preserve_repeat_anchor(changeset) do
-    case get_change(changeset, :due_date) do
-      %Date{day: day} ->
-        put_change(changeset, :repeat_anchor_day, day)
+    due_date = get_field(changeset, :due_date)
 
-      nil ->
-        if is_nil(get_field(changeset, :repeat_anchor_day)) do
-          case get_field(changeset, :due_date) do
-            %Date{day: day} -> put_change(changeset, :repeat_anchor_day, day)
-            _ -> changeset
-          end
-        else
-          changeset
-        end
+    weekly? =
+      changeset.data.repeat == "weekly" or get_field(changeset, :repeat) == "weekly"
+
+    restart? =
+      weekly? or get_change(changeset, :due_date) != nil or
+        is_nil(get_field(changeset, :repeat_anchor_day))
+
+    case due_date do
+      %Date{day: day} when restart? -> put_change(changeset, :repeat_anchor_day, day)
+      _ -> changeset
     end
   end
 

@@ -472,7 +472,8 @@ defmodule QuantumBilling.Compliance do
           due_date: due_date,
           remind_days_before: task.remind_days_before,
           repeat: task.repeat,
-          repeat_anchor_day: anchor_day,
+          # A weekly series lands on a new day each time, so its anchor follows.
+          repeat_anchor_day: if(task.repeat == "weekly", do: due_date.day, else: anchor_day),
           private: task.private,
           remind_at: task.remind_at,
           email_reminder: task.email_reminder
