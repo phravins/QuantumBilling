@@ -1237,6 +1237,33 @@ defmodule QuantumBilling.BackupTest do
       assert Clients.get_client(client.id)
     end
 
+    test "names a reminder repeat day outside 1 to 31 before restoring anything" do
+      task =
+        Repo.insert!(%Task{
+          title: "Pay rent",
+          category: "other",
+          kind: "reminder",
+          due_date: ~D[2027-01-31],
+          remind_days_before: 1,
+          repeat: "monthly",
+          repeat_anchor_day: 31
+        })
+
+      bad =
+        Backup.export_json()
+        |> Jason.decode!()
+        |> put_in(["compliance_tasks", Access.at(0), "repeat_anchor_day"], 32)
+        |> Jason.encode!()
+
+      assert {:error, {:invalid_backup, diagnostics}} = Backup.preview_json(bad)
+
+      assert "compliance_tasks[1].repeat_anchor_day: must be a day of the month, 1 to 31" in diagnostics
+
+      assert {:error, message} = Backup.restore_json(bad)
+      assert message =~ "repeat_anchor_day"
+      assert Repo.get!(Task, task.id).repeat_anchor_day == 31
+    end
+
     test "confirmation is bound to the exact bytes" do
       client_fixture()
       json = Backup.export_json()

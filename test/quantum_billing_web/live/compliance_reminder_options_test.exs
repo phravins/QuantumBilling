@@ -239,6 +239,52 @@ defmodule QuantumBillingWeb.ComplianceReminderOptionsTest do
       assert march.due_date == ~D[2027-03-30]
     end
 
+    test "editing a shortened occurrence without moving it keeps the original day",
+         %{scope: scope} do
+      task = create(scope, %{"due_date" => "2027-01-31", "repeat" => "monthly"})
+      {:ok, _done} = Compliance.complete_task(scope, task)
+      february = Enum.find(Compliance.list_tasks(scope), &(&1.status == "open"))
+
+      {:ok, renamed} =
+        Compliance.update_task(scope, february, %{
+          "title" => "Pay shop rent and dues",
+          "due_date" => "2027-02-28"
+        })
+
+      assert renamed.repeat_anchor_day == 31
+      {:ok, _done} = Compliance.complete_task(scope, renamed)
+      march = Enum.find(Compliance.list_tasks(scope), &(&1.status == "open"))
+      assert march.due_date == ~D[2027-03-31]
+    end
+
+    test "a weekly series switched to monthly repeats on the day it is due now",
+         %{scope: scope} do
+      task = create(scope, %{"due_date" => "2027-01-31", "repeat" => "weekly"})
+      {:ok, _done} = Compliance.complete_task(scope, task)
+      next_week = Enum.find(Compliance.list_tasks(scope), &(&1.status == "open"))
+      assert next_week.due_date == ~D[2027-02-07]
+      assert next_week.repeat_anchor_day == 7
+
+      {:ok, monthly} = Compliance.update_task(scope, next_week, %{"repeat" => "monthly"})
+      assert monthly.repeat_anchor_day == 7
+      {:ok, _done} = Compliance.complete_task(scope, monthly)
+      march = Enum.find(Compliance.list_tasks(scope), &(&1.status == "open"))
+      assert march.due_date == ~D[2027-03-07]
+    end
+
+    test "a weekly task saved with its series' first day still switches on its own day",
+         %{scope: scope} do
+      task = create(scope, %{"due_date" => "2027-02-07", "repeat" => "weekly"})
+
+      # Weekly occurrences created before the anchor followed each new date
+      # still carry the day their series started on.
+      stale =
+        task |> Ecto.Changeset.change(repeat_anchor_day: 31) |> QuantumBilling.Repo.update!()
+
+      {:ok, monthly} = Compliance.update_task(scope, stale, %{"repeat" => "monthly"})
+      assert monthly.repeat_anchor_day == 7
+    end
+
     test "an unknown repeat is refused", %{scope: scope} do
       assert {:error, changeset} =
                Compliance.create_task(scope, "reminder", attrs(%{"repeat" => "hourly"}))

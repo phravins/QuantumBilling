@@ -437,11 +437,10 @@ defmodule QuantumBilling.Backup do
             |> Enum.flat_map(fn
               {entry, index} when is_map(entry) ->
                 Enum.flat_map(fields, fn field ->
-                  value = entry[Atom.to_string(field)]
-
-                  if valid_restore_field?(schema, field, value),
-                    do: [],
-                    else: ["#{name}[#{index}].#{field}: invalid type"]
+                  case restore_field_error(schema, field, entry[Atom.to_string(field)]) do
+                    nil -> []
+                    error -> ["#{name}[#{index}].#{field}: #{error}"]
+                  end
                 end)
 
               {_entry, index} ->
@@ -456,6 +455,20 @@ defmodule QuantumBilling.Backup do
     end)
     |> Kernel.++(reference_diagnostics(data))
     |> Enum.take(50)
+  end
+
+  # The database only accepts a day of the month here, so say so in the
+  # preview rather than letting the restore fail on the check constraint.
+  defp restore_field_error(ComplianceTask, :repeat_anchor_day, value) when not is_nil(value) do
+    case Ecto.Type.cast(:integer, value) do
+      {:ok, day} when day in 1..31 -> nil
+      {:ok, _day} -> "must be a day of the month, 1 to 31"
+      :error -> "invalid type"
+    end
+  end
+
+  defp restore_field_error(schema, field, value) do
+    if valid_restore_field?(schema, field, value), do: nil, else: "invalid type"
   end
 
   defp valid_restore_field?(_schema, _field, nil), do: true
