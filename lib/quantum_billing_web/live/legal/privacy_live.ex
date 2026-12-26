@@ -13,7 +13,7 @@ defmodule QuantumBillingWeb.PrivacyLive do
   import QuantumBillingWeb.Legal.LegalComponents
 
   @effective_on ~D[2026-11-14]
-  @updated_on ~D[2026-11-14]
+  @updated_on ~D[2026-12-25]
 
   def mount(_params, _session, socket) do
     {:ok,
@@ -239,11 +239,22 @@ defmodule QuantumBillingWeb.PrivacyLive do
 
           <li>
             <strong>Audit trail</strong>
-            — 90 days by default; the business owner can change this period in settings.
+            — at least one year (365 days). The business owner can keep it longer, up to 3,650
+            days, but not shorter.
           </li>
 
           <li>
-            <strong>Email delivery logs, webhook records and notifications</strong> — 90 days.
+            <strong>Email delivery logs and webhook records</strong> — one year (365 days).
+          </li>
+
+          <li>
+            <strong>In-app notifications</strong> — read ones are pruned when older than 90 days from creation; unread ones are kept until read.
+          </li>
+
+          <li>
+            <strong>Sign-in history</strong>
+            (IP address, browser and sign-in method) — at least 365 days, with expired records
+            removed on the user's next sign-in. New-address alerts look back 180 days.
           </li>
 
           <li>

@@ -37,6 +37,7 @@ defmodule QuantumBilling.SettingsTest do
       assert organization.default_gst_rate == 18
       assert organization.invoice_prefix == "INV"
       assert organization.rows_per_page == 10
+      assert organization.audit_retention_days == 365
     end
 
     test "does not write a row just for being read" do
@@ -393,6 +394,26 @@ defmodule QuantumBilling.SettingsTest do
     test "rejects a rows-per-page outside the offered options" do
       assert {:error, changeset} = save(%{"rows_per_page" => 7}, :preferences)
       assert %{rows_per_page: ["is invalid"]} = errors_on(changeset)
+    end
+  end
+
+  describe "security section" do
+    test "rejects an audit retention below one year" do
+      assert {:error, changeset} = save(%{"audit_retention_days" => 90}, :security)
+
+      assert %{audit_retention_days: ["must be greater than or equal to 365"]} =
+               errors_on(changeset)
+    end
+
+    test "accepts an audit retention from 365 to 3650 days" do
+      assert {:ok, organization} = save(%{"audit_retention_days" => 365}, :security)
+      assert organization.audit_retention_days == 365
+
+      assert {:ok, organization} = save(%{"audit_retention_days" => 3_650}, :security)
+      assert organization.audit_retention_days == 3_650
+
+      assert {:error, changeset} = save(%{"audit_retention_days" => 3_651}, :security)
+      assert %{audit_retention_days: [_]} = errors_on(changeset)
     end
   end
 

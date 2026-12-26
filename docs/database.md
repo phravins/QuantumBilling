@@ -263,7 +263,7 @@ Application-managed business configuration. A unique index on `singleton` is use
 | `razorpay_key_secret`, `razorpay_webhook_secret`, `irp_password`, `webhook_secret` | `bytea` | Nullable; encrypted |
 | `upi_vpa`, `upi_payee_name` | `varchar(255)` | Nullable |
 | `bank_account_name`, `bank_name`, `bank_account_number`, `bank_ifsc`, `bank_branch` | `varchar(255)` | Nullable; printed by an invoice design's Payment details block. The changeset strips spaces from the account number and upper-cases and checks the IFSC format. |
-| `audit_retention_days` | `integer` | Nullable; `90` |
+| `audit_retention_days` | `integer` | Nullable; `365` (365 to 3,650 in the changeset; the prune worker enforces a 365-day floor) |
 | `singleton` | `boolean` | Required; `true`; unique |
 
 `organization_settings_numbering_valid` requires `invoice_next_number`, `credit_note_next_number`, `debit_note_next_number` and `quotation_next_number` to be greater than 0, and padding between 0 and 11. The 16-character GST limit on a whole number is checked by the settings changeset, not in SQL. `organization_settings_security_valid` requires `audit_retention_days` to be null or positive. The sign-in rules (`allowed_ips`, `session_timeout_minutes`, `enforce_2fa`) are not business columns: the schema-transfer migration copied business 1's values to `public.installation_settings`, and the tenant migration `20261015121215_drop_installation_rules_from_business_settings` removed them from every business schema. `Organization` keeps them as virtual fields; `Settings.with_installation_rules/1` fills them in for the Security form, and saving that section writes them to `InstallationSettings` in the same transaction as the business's audit retention. The browser security plug reads that shared table. Audit retention remains specific to each business.
@@ -728,7 +728,7 @@ Source: [webhook-event schema](../lib/quantum_billing/webhooks/webhook_event.ex)
 | `status` | `varchar(255)` | `pending`, `succeeded`, `failed`, `cancelled` |
 | `attempts`, `last_status_code`, `last_error`, `last_attempt_at`, `delivered_at` | | Outcome of the latest try; the receiver's response body is never stored |
 
-Pruned after 90 days with the other ledgers. Source: [webhooks context](../lib/quantum_billing/webhooks.ex), [delivery worker](../lib/quantum_billing/workers/webhook_delivery_worker.ex).
+Pruned after 365 days with the other logs. Source: [webhooks context](../lib/quantum_billing/webhooks.ex), [delivery worker](../lib/quantum_billing/workers/webhook_delivery_worker.ex).
 
 ### `compliance_tasks`
 

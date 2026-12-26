@@ -1173,7 +1173,7 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
         "organization" => %{
           "allowed_ips" => "192.168.1.0/24",
           "session_timeout_minutes" => "30",
-          "audit_retention_days" => "90"
+          "audit_retention_days" => "365"
         }
       })
       |> render_submit()
@@ -1182,7 +1182,7 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
       rules = QuantumBilling.InstallationSettings.get()
       assert rules.allowed_ips == "192.168.1.0/24"
       assert rules.session_timeout_minutes == 30
-      assert Settings.get_organization().audit_retention_days == 90
+      assert Settings.get_organization().audit_retention_days == 365
     end
 
     test "turns on one device at a time for the installation", %{conn: conn} do

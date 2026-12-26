@@ -59,7 +59,7 @@ defmodule QuantumBilling.SecurityAlertsTest do
       assert_email_sent(fn email -> assert email.text_body =~ "198.51.100.2" end)
     end
 
-    test "an address unused for 180 days counts as new again, and old rows are pruned" do
+    test "an address unused for 180 days counts as new again, but sign-in rows are kept for one year" do
       user = user_fixture()
       flush_emails()
       SecurityAlerts.signed_in(user, "203.0.113.5", "Firefox", :browser)
@@ -79,7 +79,21 @@ defmodule QuantumBilling.SecurityAlertsTest do
       SecurityAlerts.signed_in(user, "198.51.100.9", "Firefox", :browser)
 
       assert_email_sent(subject: subject("New sign-in to your account"))
-      refute Repo.exists?(where(SignIn, [s], s.inserted_at < ago(180, "day")))
+
+      # 181 days is outside the known-address window, but inside the one-year
+      # retention window, so the old row is still there next to the new one.
+      assert Repo.aggregate(
+               where(SignIn, user_id: ^user.id, ip_address: "198.51.100.9"),
+               :count
+             ) == 2
+
+      Repo.update_all(where(SignIn, user_id: ^user.id, ip_address: "203.0.113.5"),
+        set: [inserted_at: DateTime.add(DateTime.utc_now(:second), -366 * 86_400)]
+      )
+
+      SecurityAlerts.signed_in(user, "203.0.113.5", "Firefox", :browser)
+
+      refute Repo.exists?(where(SignIn, [s], s.inserted_at < ago(365, "day")))
     end
   end
 

@@ -171,7 +171,7 @@ defmodule QuantumBilling.Settings.Organization do
     field :session_timeout_minutes, :integer, default: 60, virtual: true
     field :enforce_2fa, :boolean, default: false, virtual: true
     field :single_session, :boolean, default: false, virtual: true
-    field :audit_retention_days, :integer, default: 90
+    field :audit_retention_days, :integer, default: 365
 
     field :doc_logo_path, :string
 
@@ -348,7 +348,10 @@ defmodule QuantumBilling.Settings.Organization do
     organization
     |> cast(attrs, @security)
     |> validate_number(:session_timeout_minutes, greater_than: 0, less_than_or_equal_to: 10_080)
-    |> validate_number(:audit_retention_days, greater_than: 0, less_than_or_equal_to: 3_650)
+    |> validate_number(:audit_retention_days,
+      greater_than_or_equal_to: 365,
+      less_than_or_equal_to: 3_650
+    )
     |> validate_allowed_ips()
   end
 
