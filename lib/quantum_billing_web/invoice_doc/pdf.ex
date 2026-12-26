@@ -15,8 +15,13 @@ defmodule QuantumBillingWeb.InvoiceDoc.PDF do
   @doc """
   Renders `html` to a PDF binary.
 
+ fix/public-pdf-busy
   Returns `{:ok, pdf}` or `{:error, reason}`: `:no_renderer`, `:timeout`,
   `:timeout_unavailable`, or `{:exit, status, output}`. Option: `:timeout` in ms (default 20,000).
+
+  Returns `{:ok, pdf}` or `{:error, reason}` for setup, renderer or output failures.
+  Option: `:timeout` in ms (default 20,000).
+
   """
   def render(html, opts \\ []) when is_binary(html) do
     case executable() do
@@ -29,19 +34,18 @@ defmodule QuantumBillingWeb.InvoiceDoc.PDF do
         directory =
           Path.join(System.tmp_dir!(), "qb-pdf-#{System.unique_integer([:positive])}")
 
-        File.mkdir_p!(directory)
+        with :ok <- File.mkdir_p(directory) do
+          try do
+            source = Path.join(directory, "invoice.html")
+            output = Path.join(directory, "invoice.pdf")
 
-        try do
-          source = Path.join(directory, "invoice.html")
-          output = Path.join(directory, "invoice.pdf")
-          File.write!(source, html)
-
-          case run(binary, source, output, directory, timeout) do
-            :ok -> read_output(output)
-            {:error, reason} -> {:error, reason}
+            with :ok <- File.write(source, html),
+                 :ok <- run(binary, source, output, directory, timeout) do
+              read_output(output)
+            end
+          after
+            File.rm_rf(directory)
           end
-        after
-          File.rm_rf(directory)
         end
     end
   end
@@ -80,20 +84,31 @@ defmodule QuantumBillingWeb.InvoiceDoc.PDF do
       "file://" <> source
     ]
 
+ fix/public-pdf-busy
     timeout_binary =
       System.find_executable("timeout") || System.find_executable("gtimeout")
+
+    task = Task.async(fn -> launch(binary, arguments) end)
+
 
     if is_nil(timeout_binary) do
       {:error, :timeout_unavailable}
     else
       duration = :erlang.float_to_binary(timeout / 1000, decimals: 3) <> "s"
-
+ fix/public-pdf-busy
       {command_output, status} =
         System.cmd(
           timeout_binary,
           ["--signal=TERM", "--kill-after=1s", duration, binary | arguments],
           stderr_to_stdout: true
         )
+
+      {:ok, {:error, reason}} ->
+        {:error, {:launch_failed, reason}}
+
+      {:ok, {output, status}} ->
+        {:error, {:exit, status, String.slice(output, 0, 500)}}
+
 
       case status do
         0 ->
@@ -107,6 +122,12 @@ defmodule QuantumBillingWeb.InvoiceDoc.PDF do
           {:error, {:exit, status, String.slice(command_output, 0, 500)}}
       end
     end
+  end
+
+  defp launch(binary, arguments) do
+    System.cmd(binary, arguments, stderr_to_stdout: true)
+  rescue
+    error in ErlangError -> {:error, error.original}
   end
 
   defp read_output(path) do

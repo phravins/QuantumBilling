@@ -50,12 +50,17 @@ defmodule QuantumBillingWeb.SettingsLive do
      |> assign_organization(Settings.get_organization())
      |> assign(:deliveries, [])
      |> assign(:templates, [])
-     |> assign(:open_tools, nil)
      |> allow_upload(:logo,
        accept: Uploads.accepted_extensions(),
        max_entries: 1,
-       max_file_size: Uploads.max_bytes()
+       max_file_size: Uploads.max_bytes(),
+       auto_upload: true,
+       # Smaller chunks so a logo of a few hundred KB shows progress, not just 0% and 100%.
+       chunk_size: 16_000,
+       progress: &handle_logo_progress/3
      )
+     |> assign(:backup_preview, nil)
+     |> assign(:backup_bytes, nil)
      |> allow_upload(:backup_file,
        accept: ~w(.json),
        max_entries: 1,
@@ -160,15 +165,21 @@ defmodule QuantumBillingWeb.SettingsLive do
     |> assign(:sample, InvoiceDocument.sample(organization))
     # Inlined so it survives an expired session on /uploads; template previews keep the path.
     |> assign(:logo_src, InvoicePdfGenerator.inline_logo(organization.doc_logo_path))
-    |> assign_tax_regime(organization)
+    |> assign_scope_settings(organization)
   end
 
-  # The sidebar follows a regime change at once, not on the next page load.
-  defp assign_tax_regime(socket, organization) do
+  # The sidebar and the dates follow a regime, logo or time zone change at once,
+  # not on the next page load.
+  defp assign_scope_settings(socket, organization) do
     case socket.assigns[:current_scope] do
       %Scope{business: %{}} = scope ->
-        regime = Organization.tax_regime(organization)
-        assign(socket, :current_scope, Scope.put_tax_regime(scope, regime))
+        scope =
+          scope
+          |> Scope.put_tax_regime(Organization.tax_regime(organization))
+          |> Scope.put_logo(organization.doc_logo_path)
+          |> Scope.put_timezone(organization.timezone)
+
+        assign(socket, :current_scope, scope)
 
       _no_business ->
         socket
@@ -269,22 +280,6 @@ defmodule QuantumBillingWeb.SettingsLive do
 
   # Invoice design list actions; editing happens in InvoiceTemplateDesignLive.
 
-  # Text tools: write the design's page setup, not a settings column.
-
-  def handle_event("toggle_text_tools", %{"id" => id}, socket) do
-    open = if to_string(socket.assigns.open_tools) == id, do: nil, else: template_id(id)
-
-    {:noreply, assign(socket, :open_tools, open)}
-  end
-
-  def handle_event("update_page", %{"template_id" => id, "page" => params}, socket) do
-    {:noreply, save_page(socket, id, &Layout.cast_page(&1, params))}
-  end
-
-  def handle_event("reset_text", %{"id" => id}, socket) do
-    {:noreply, save_page(socket, id, fn _page -> Layout.default_page() end)}
-  end
-
   # New design: the starter gallery and Import
 
   def handle_event("new_template", _params, socket) do
@@ -355,10 +350,11 @@ defmodule QuantumBillingWeb.SettingsLive do
   end
 
   def handle_event("save", %{"organization" => params}, socket) do
-    {params, socket} = put_uploaded_logo(params, socket)
     params = restrict_params(params, socket)
 
-    case Settings.update_section(socket.assigns.organization, params, socket.assigns.section) do
+    case Settings.update_section(socket.assigns.organization, params, socket.assigns.section,
+           scope: socket.assigns.current_scope
+         ) do
       {:ok, organization} ->
         {:noreply,
          socket
@@ -377,14 +373,17 @@ defmodule QuantumBillingWeb.SettingsLive do
 
   def handle_event("remove_logo", _params, socket) do
     organization = socket.assigns.organization
-    delete_logo_file(organization.doc_logo_path)
+    previous = organization.doc_logo_path
 
     case Settings.update_section(organization, %{"doc_logo_path" => nil}, :customization) do
       {:ok, organization} ->
+        delete_logo_file(previous)
+
         {:noreply,
          socket
          |> assign_organization(organization)
-         |> assign_form(:customization)
+         # Customization or the Company Profile: only the open section's form.
+         |> assign_form(socket.assigns.section)
          |> put_flash(:info, "Logo removed.")}
 
       {:error, _changeset} ->
@@ -419,6 +418,8 @@ defmodule QuantumBillingWeb.SettingsLive do
       {:noreply, put_flash(socket, :error, "Only owners can archive the business.")}
     end
   end
+
+  def handle_event("validate_logo", _params, socket), do: {:noreply, socket}
 
   def handle_event("cancel_logo", %{"ref" => ref}, socket) do
     {:noreply, cancel_upload(socket, :logo, ref)}
@@ -455,6 +456,9 @@ defmodule QuantumBillingWeb.SettingsLive do
           socket
           |> put_flash(:info, "CalDAV calendar connected. Your deadlines are on their way.")
           |> assign_calendars(:integrations)
+
+        {:error, :not_owner} ->
+          put_flash(socket, :error, "Only a current owner can connect a calendar.")
 
         {:error, %Ecto.Changeset{} = changeset} ->
           assign_caldav_form(socket, changeset)
@@ -508,9 +512,25 @@ defmodule QuantumBillingWeb.SettingsLive do
   end
 
   # A restore replaces every record, so the owner is checked again here.
-  def handle_event("restore_backup", _params, socket) do
+  def handle_event("backup_changed", _params, socket) do
     if Scope.owner?(socket.assigns.current_scope) do
-      restore_backup(socket)
+      {:noreply, socket |> assign(:backup_preview, nil) |> assign(:backup_bytes, nil)}
+    else
+      {:noreply, put_flash(socket, :error, "Those settings are limited to account owners.")}
+    end
+  end
+
+  def handle_event("preview_backup", _params, socket) do
+    if Scope.owner?(socket.assigns.current_scope) do
+      preview_backup(socket)
+    else
+      {:noreply, put_flash(socket, :error, "Those settings are limited to account owners.")}
+    end
+  end
+
+  def handle_event("restore_backup", params, socket) do
+    if Scope.owner?(socket.assigns.current_scope) do
+      restore_backup(socket, params["digest"])
     else
       {:noreply, put_flash(socket, :error, "Those settings are limited to account owners.")}
     end
@@ -632,6 +652,13 @@ defmodule QuantumBillingWeb.SettingsLive do
     if Scope.owner?(scope), do: params, else: Map.drop(params, @owner_tax_fields)
   end
 
+  defp restrict_params(params, %{assigns: %{section: section, current_scope: scope}})
+       when section in [:invoice, :integrations] do
+    if Scope.owner?(scope),
+      do: params,
+      else: Map.drop(params, Enum.map(Settings.payee_fields(), &Atom.to_string/1))
+  end
+
   defp restrict_params(params, _socket), do: params
 
   # Switching to VAT starts the business on its country's rates.
@@ -656,34 +683,65 @@ defmodule QuantumBillingWeb.SettingsLive do
     end
   end
 
-  defp restore_backup(socket) do
+  defp preview_backup(socket) do
     entries =
       consume_uploaded_entries(socket, :backup_file, fn %{path: path}, _entry ->
         {:ok, File.read!(path)}
       end)
 
     case entries do
-      [json_content] ->
-        case QuantumBilling.Backup.restore_json(json_content) do
-          {:ok, counts} ->
-            QuantumBilling.SecurityAlerts.admin_event(
-              socket.assigns.current_scope.business,
-              socket.assigns.current_scope.user,
-              "restored a backup into the business"
-            )
+      [bytes] ->
+        case QuantumBilling.Backup.preview_json(bytes) do
+          {:ok, plan} ->
+            {:noreply, socket |> assign(:backup_preview, plan) |> assign(:backup_bytes, bytes)}
 
+          {:error, {:invalid_backup, diagnostics}} ->
             {:noreply,
              socket
-             |> put_flash(:info, "Restored #{restored_summary(counts)}.")
-             |> assign_organization(Settings.get_organization())
-             |> assign_form(socket.assigns.section)}
+             |> assign(:backup_preview, nil)
+             |> assign(:backup_bytes, nil)
+             |> put_flash(:error, "Backup preview found: #{Enum.join(diagnostics, "; ")}")}
 
           {:error, reason} ->
-            {:noreply, put_flash(socket, :error, "Restore failed: #{reason}")}
+            {:noreply,
+             socket
+             |> assign(:backup_preview, nil)
+             |> assign(:backup_bytes, nil)
+             |> put_flash(:error, "Backup preview failed: #{reason}")}
         end
 
       [] ->
-        {:noreply, put_flash(socket, :error, "Please upload a valid JSON backup file first.")}
+        {:noreply, put_flash(socket, :error, "Choose a backup file to preview first.")}
+    end
+  end
+
+  defp restore_backup(socket, digest) do
+    with %{digest: ^digest} <- socket.assigns.backup_preview,
+         bytes when is_binary(bytes) <- socket.assigns.backup_bytes,
+         {:ok, counts} <- QuantumBilling.Backup.restore_confirmed_json(bytes, digest) do
+      QuantumBilling.SecurityAlerts.admin_event(
+        socket.assigns.current_scope.business,
+        socket.assigns.current_scope.user,
+        "restored a backup into the business"
+      )
+
+      {:noreply,
+       socket
+       |> assign(:backup_preview, nil)
+       |> assign(:backup_bytes, nil)
+       |> put_flash(:info, "Restored #{restored_summary(counts)}.")
+       |> assign_organization(Settings.get_organization())
+       |> assign_form(socket.assigns.section)}
+    else
+      {:error, reason} ->
+        {:noreply,
+         socket
+         |> assign(:backup_preview, nil)
+         |> assign(:backup_bytes, nil)
+         |> put_flash(:error, "Restore failed: #{reason}")}
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "Preview this exact backup before restoring.")}
     end
   end
 
@@ -697,30 +755,6 @@ defmodule QuantumBillingWeb.SettingsLive do
     ]
     |> Enum.map(fn {key, label} -> "#{Map.get(counts, key, 0)} #{label}" end)
     |> Enum.join(", ")
-  end
-
-  # Re-read rather than trusting the assign, which may be stale.
-  defp save_page(socket, id, fun) do
-    case Templates.get_template(id) do
-      nil ->
-        assign_templates(socket)
-
-      template ->
-        doc = Templates.document_of(template)
-        doc = %{doc | page: fun.(doc.page)}
-
-        case Templates.update_template(template, %{"layout_xml" => Layout.to_xml(doc)}) do
-          {:ok, _template} -> assign_templates(socket)
-          {:error, _changeset} -> put_flash(socket, :error, "That change could not be saved.")
-        end
-    end
-  end
-
-  defp template_id(id) do
-    case Integer.parse(id) do
-      {parsed, ""} -> parsed
-      _other -> id
-    end
   end
 
   # A stale id re-reads instead of erroring.
@@ -737,21 +771,45 @@ defmodule QuantumBillingWeb.SettingsLive do
     end
   end
 
-  defp put_uploaded_logo(params, socket) do
-    previous = socket.assigns.organization.doc_logo_path
+  defp handle_logo_progress(:logo, %{done?: true} = entry, socket) do
+    organization = Settings.get_organization()
 
-    case consume_uploaded_entries(socket, :logo, &store_logo/2) do
-      [{:ok, path}] ->
-        # Unlink the old file only once the new one is on disk.
-        if previous && previous != path, do: delete_logo_file(previous)
-        {Map.put(params, "doc_logo_path", path), socket}
+    with {:ok, path} <-
+           consume_uploaded_entry(socket, entry, fn meta -> store_logo(meta, entry) end),
+         {:ok, saved} <- save_logo(organization, path) do
+      if organization.doc_logo_path != path, do: delete_logo_file(organization.doc_logo_path)
+      {:noreply, socket |> assign_organization(saved) |> put_flash(:info, "Logo updated.")}
+    else
+      {:error, message} when is_binary(message) ->
+        {:noreply, put_flash(socket, :error, "The logo #{message}.")}
 
-      [{:error, message}] ->
-        {params, put_flash(socket, :error, "The logo #{message}.")}
-
-      [] ->
-        {params, socket}
+      {:error, _changeset} ->
+        {:noreply, put_flash(socket, :error, "The logo could not be saved.")}
     end
+  end
+
+  defp handle_logo_progress(:logo, _entry, socket), do: {:noreply, socket}
+
+  # The file is already on disk here, so a failed save removes it again rather
+  # than leaving it for the unused-upload sweep. The current logo's file is kept,
+  # because re-uploading the same image stores the same content-addressed path.
+  defp save_logo(organization, path) do
+    case Settings.update_section(organization, %{"doc_logo_path" => path}, :customization) do
+      {:ok, saved} ->
+        {:ok, saved}
+
+      {:error, changeset} ->
+        discard_new_logo(organization, path)
+        {:error, changeset}
+    end
+  rescue
+    error ->
+      discard_new_logo(organization, path)
+      reraise error, __STACKTRACE__
+  end
+
+  defp discard_new_logo(organization, path) do
+    if path != organization.doc_logo_path, do: delete_logo_file(path)
   end
 
   defp store_logo(%{path: path}, entry) do
@@ -877,14 +935,23 @@ defmodule QuantumBillingWeb.SettingsLive do
       notifications={@notifications}
       unread_count={@unread_count}
     >
-      <%!-- The profile is a sheet centred on the page; the rest use the full width. --%>
+      <%!-- The profile is a set of cards centred on the page; the rest use the full width. --%>
       <div
         id="settings-page"
-        class={["flex flex-1 flex-col", @section == :company && "mx-auto w-full max-w-2xl"]}
+        class={["flex flex-1 flex-col", @section == :company && "mx-auto w-full max-w-4xl"]}
       >
         <.header>
           {section(@section).title}
-          <:actions :if={@form}>
+          <:actions :if={@section == :company}>
+            <.link
+              navigate={~p"/settings/general"}
+              id="company-edit-details"
+              class={secondary_button_class()}
+            >
+              <.icon name="hero-pencil-square" class="size-4" /> Edit details
+            </.link>
+          </:actions>
+          <:actions :if={@form && @section != :customization}>
             <button
               type="submit"
               phx-disable-with="Saving…"
@@ -897,7 +964,16 @@ defmodule QuantumBillingWeb.SettingsLive do
         </.header>
 
         <div class="flex flex-1 flex-col gap-3">
-          <.card padding="p-4" class={["flex flex-col", panel_height_class(@section)]}>
+          <%!-- The profile draws its own cards. --%>
+          <%= if @section == :company do %>
+            {render_panel(assigns)}
+          <% end %>
+
+          <.card
+            :if={@section != :company}
+            padding="p-4"
+            class={["flex flex-col", panel_height_class(@section)]}
+          >
             {render_panel(assigns)}
           </.card>
 
@@ -938,10 +1014,9 @@ defmodule QuantumBillingWeb.SettingsLive do
   end
 
   # The SMTP panel fits one desktop screen, so only its delivery log scrolls:
-  # 7rem is the top bar, the main padding and the page header. The profile sheet
-  # takes its own height; every other panel fills the page.
+  # 7rem is the top bar, the main padding and the page header. Every other panel
+  # fills the page (the profile draws its own cards and is never wrapped).
   defp panel_height_class(:smtp), do: "lg:h-[calc(100dvh-7rem)] lg:min-h-[34rem]"
-  defp panel_height_class(:company), do: nil
   defp panel_height_class(_section), do: "flex-1"
 
   # Tax's lists are `{code, label}`; a select wants `{label, value}`.
@@ -1174,7 +1249,76 @@ defmodule QuantumBillingWeb.SettingsLive do
   # The settings as typed so far, for the live number preview.
   defp numbering(form), do: Ecto.Changeset.apply_changes(form.source)
 
-  # Read-only: staff see it too. Each edit lives in the section that owns it.
+  @numbering_series [
+    {"invoice", :invoice_prefix},
+    {"credit note", :credit_note_prefix},
+    {"debit note", :debit_note_prefix},
+    {"quotation", :quotation_prefix}
+  ]
+
+  # The series whose prefix has no financial-year token, so never restart.
+  defp fixed_series(organization) do
+    for {label, field} <- @numbering_series,
+        not Settings.yearly_prefix?(Map.get(organization, field)),
+        do: label
+  end
+
+  defp logo_upload(assigns) do
+    ~H"""
+    <form id="company-logo-upload" phx-change="validate_logo" aria-live="polite">
+      <label class={[secondary_button_class(), "relative cursor-pointer focus-within:ring-2"]}>
+        <.icon name="hero-photo" class="size-4" /> {@label}
+        <.live_file_input
+          upload={@upload}
+          aria-label="Upload company logo"
+          class="absolute inset-0 w-full cursor-pointer opacity-0"
+        />
+      </label>
+      <div :for={entry <- @upload.entries} class="mt-2 flex items-center gap-2 text-xs">
+        <span class="min-w-0 truncate text-base-content/60">{entry.client_name}</span>
+        <div
+          id={"logo-progress-#{entry.ref}"}
+          role="progressbar"
+          aria-label={"Uploading #{entry.client_name}"}
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow={entry.progress}
+          class="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-base-content/10"
+        >
+          <div
+            class="h-full rounded-full bg-primary transition-[width] duration-200 ease-out"
+            style={"width: #{entry.progress}%"}
+          >
+          </div>
+        </div>
+        <span class="w-9 shrink-0 tabular-nums text-base-content/45">{entry.progress}%</span>
+        <button
+          type="button"
+          phx-click="cancel_logo"
+          phx-value-ref={entry.ref}
+          class="text-error hover:underline"
+        >
+          Cancel
+        </button>
+      </div>
+
+      <p
+        :for={
+          error <-
+            Enum.uniq(
+              upload_errors(@upload) ++ Enum.flat_map(@upload.entries, &upload_errors(@upload, &1))
+            )
+        }
+        role="alert"
+        class="mt-1 flex items-center gap-1 text-2xs text-error"
+      >
+        <.icon name="hero-exclamation-circle" class="size-3.5 shrink-0" />{upload_message(error)}
+      </p>
+    </form>
+    """
+  end
+
+  # Staff can also open the profile and update the company logo.
   defp render_panel(%{section: :company} = assigns) do
     assigns =
       assigns
@@ -1183,60 +1327,97 @@ defmodule QuantumBillingWeb.SettingsLive do
       |> assign(:owner?, Scope.owner?(assigns.current_scope))
 
     ~H"""
-    <div id="company-profile" class="flex flex-col divide-y divide-base-300">
-      <section id="company-identity" class="flex flex-wrap items-center gap-4 pb-5">
-        <span class="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-box border border-base-300 bg-base-100">
-          <%= if @organization.doc_logo_path do %>
-            <img
-              id="company-logo"
-              src={@logo_src}
-              alt={"#{@name} logo"}
-              class="max-h-full max-w-full object-contain p-1.5"
-            />
-          <% else %>
-            <span
-              id="company-initials"
-              class="flex size-full items-center justify-center bg-base-200 text-lg font-semibold text-base-content/70"
-            >
-              {company_initials(@name)}
-            </span>
-          <% end %>
-        </span>
+    <div id="company-profile" class="flex flex-col gap-3">
+      <%!-- Identity: a banner strip, the logo tile over its edge, the name and its badges. --%>
+      <.card as="section" id="company-identity" padding="p-0" class="overflow-hidden">
+        <div
+          aria-hidden="true"
+          class="h-16 bg-gradient-to-r from-primary/15 via-primary/5 to-transparent sm:h-20"
+        />
 
-        <div class="min-w-0 flex-1">
-          <h2 id="company-name" class="truncate text-base font-semibold tracking-tight">
-            {@name}
-          </h2>
-          <p class="truncate text-sm text-base-content/55">
-            {if present?(@organization.trade_name),
-              do: "Trading as #{@organization.trade_name}",
-              else: "Shown at the top of every invoice"}
-          </p>
+        <div class="flex flex-col gap-4 px-5 pb-5 sm:flex-row sm:items-end">
+          <span class="-mt-10 flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-box border border-base-300 bg-base-100 shadow-sm ring-4 ring-base-100">
+            <%!-- Only a logo whose file could be read; a missing file shows the initials. --%>
+            <%= if @logo_src do %>
+              <img
+                id="company-logo"
+                src={@logo_src}
+                alt={"#{@name} logo"}
+                class="max-h-full max-w-full object-contain p-2"
+              />
+            <% else %>
+              <span
+                id="company-initials"
+                class="flex size-full items-center justify-center bg-base-200 text-xl font-semibold tracking-tight text-base-content/70"
+              >
+                {company_initials(@name)}
+              </span>
+            <% end %>
+          </span>
+
+          <div class="min-w-0 flex-1">
+            <h2 id="company-name" class="truncate text-lg font-semibold tracking-tight">
+              {@name}
+            </h2>
+            <p class="truncate text-sm text-base-content/55">
+              {if present?(@organization.trade_name),
+                do: "Trading as #{@organization.trade_name}",
+                else: "Shown at the top of every invoice"}
+            </p>
+
+            <div id="company-badges" class="mt-2 flex flex-wrap items-center gap-1.5">
+              <span :if={present?(@organization.gstin)} class={company_badge_class()}>
+                <span class="text-base-content/45">{if(@vat?, do: "VAT", else: "GSTIN")}</span>
+                <span class="font-mono">{@organization.gstin}</span>
+              </span>
+              <span
+                :if={not @vat? and present?(@organization.state)}
+                class={company_badge_class()}
+              >
+                <.icon name="hero-map-pin" class="size-3 text-base-content/45" />
+                {@organization.state}
+              </span>
+              <span class={company_badge_class()}>
+                <.icon
+                  name={if(@owner?, do: "hero-key", else: "hero-user")}
+                  class="size-3 text-base-content/45"
+                />
+                {if @owner?, do: "Owner", else: "Staff"}
+              </span>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-1 sm:items-end">
+            <div class="flex flex-wrap items-start gap-1.5">
+              <.logo_upload
+                upload={@uploads.logo}
+                label={if @organization.doc_logo_path, do: "Change logo", else: "Add logo"}
+              />
+              <button
+                :if={@organization.doc_logo_path}
+                type="button"
+                id="company-remove-logo"
+                phx-click="remove_logo"
+                data-confirm="Remove the logo? Invoices show the QuantumBilling mark until you add another."
+                data-confirm-label="Remove logo"
+                data-confirm-tone="danger"
+                class={[
+                  secondary_button_class(),
+                  "hover:border-error/40 hover:bg-error/5 hover:text-error"
+                ]}
+              >
+                <.icon name="hero-trash" class="size-4" /> Remove
+              </button>
+            </div>
+            <p class="text-2xs text-base-content/45">
+              PNG, JPEG, GIF or WebP, up to {div(Uploads.max_bytes(), 1_000_000)}MB.
+            </p>
+          </div>
         </div>
+      </.card>
 
-        <.link
-          navigate={~p"/settings/customization"}
-          id="company-edit-designs"
-          class={secondary_button_class()}
-        >
-          <.icon name="hero-photo" class="size-4" />
-          {if @organization.doc_logo_path, do: "Change logo", else: "Add logo"}
-        </.link>
-      </section>
-
-      <section id="company-details" class="py-5">
-        <div class="mb-3 flex items-center justify-between gap-4">
-          <h3 class="text-sm font-semibold">Details</h3>
-          <.link
-            navigate={~p"/settings/general"}
-            id="company-edit-details"
-            class="inline-flex items-center gap-1 text-sm text-base-content/60 transition-colors hover:text-base-content"
-          >
-            <.icon name="hero-pencil-square" class="size-4" /> Edit
-          </.link>
-        </div>
-
-        <dl class="divide-y divide-base-200">
+      <div id="company-details" class="grid gap-3 md:grid-cols-2">
+        <.profile_group id="company-registration" title="Registration" icon="hero-identification">
           <.company_row label="Legal name">{blank_dash(@organization.company_name)}</.company_row>
           <.company_row label={if(@vat?, do: "VAT number", else: "GSTIN")} mono>
             {blank_dash(@organization.gstin)}
@@ -1247,14 +1428,23 @@ defmodule QuantumBillingWeb.SettingsLive do
           <.company_row :if={not @vat?} label="State">
             {blank_dash(@organization.state)}
           </.company_row>
+        </.profile_group>
+
+        <.profile_group id="company-contact" title="Contact" icon="hero-envelope">
           <.company_row label="Address">{company_address(@organization)}</.company_row>
           <.company_row label="Email">{blank_dash(@organization.email)}</.company_row>
           <.company_row label="Phone">{blank_dash(@organization.phone)}</.company_row>
+        </.profile_group>
+
+        <.profile_group id="company-billing" title="Billing" icon="hero-banknotes">
           <.company_row label="Financial year">
             {blank_dash(@organization.financial_year)}
           </.company_row>
           <.company_row label="Currency">{blank_dash(@organization.currency)}</.company_row>
-          <.company_row label="Team">
+        </.profile_group>
+
+        <.profile_group id="company-people" title="Team" icon="hero-user-group">
+          <.company_row label="Members">
             <.link
               :if={@owner?}
               navigate={~p"/settings/team"}
@@ -1270,11 +1460,15 @@ defmodule QuantumBillingWeb.SettingsLive do
             </span>
           </.company_row>
           <.company_row label="Your role">{if @owner?, do: "Owner", else: "Staff"}</.company_row>
-        </dl>
-      </section>
+        </.profile_group>
+      </div>
 
-      <section :if={@owner?} id="company-danger" class="pt-5">
-        <div class="flex flex-col gap-3 rounded-box border border-error/40 p-4 sm:flex-row sm:items-center sm:justify-between">
+      <section
+        :if={@owner?}
+        id="company-danger"
+        class="rounded-box border border-error/40 bg-base-100"
+      >
+        <div class="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 class="text-sm font-semibold text-error">Archive business</h3>
             <p class="mt-0.5 text-sm text-base-content/60">
@@ -1297,6 +1491,8 @@ defmodule QuantumBillingWeb.SettingsLive do
   end
 
   defp render_panel(%{section: :general} = assigns) do
+    assigns = assign(assigns, :saudi?, Organization.saudi_vat?(assigns.organization))
+
     ~H"""
     <.form
       :let={f}
@@ -1328,11 +1524,14 @@ defmodule QuantumBillingWeb.SettingsLive do
       <%!-- Separate fields: the e-invoice export needs the city and PIN. --%>
       <.field field={f[:city]} label="City" placeholder="Mumbai" />
       <.field
+        :if={!@saudi?}
         field={f[:pincode]}
         label="PIN Code"
         placeholder="400001"
         hint="Needed for the e-invoice export."
-      /> <.field field={f[:email]} label="Email Address" type="email" />
+      />
+      <.field :if={@saudi?} field={f[:pincode]} label="Postal Code" placeholder="12345" />
+      <.field field={f[:email]} label="Email Address" type="email" />
       <.field field={f[:phone]} label="Phone Number" placeholder="+91 98765 43210" />
       <.field
         field={f[:financial_year]}
@@ -1346,6 +1545,7 @@ defmodule QuantumBillingWeb.SettingsLive do
         label="Currency"
         type="select"
         options={Organization.currencies()}
+        hint="KWD, BHD and OMR have three decimals and need the VAT tax regime."
       />
       <.field
         field={f[:date_format]}
@@ -1359,6 +1559,34 @@ defmodule QuantumBillingWeb.SettingsLive do
         type="select"
         options={Organization.timezones()}
       />
+
+      <%!-- ZATCA wants the seller in Arabic; the name is also the QR code's seller name. --%>
+      <fieldset
+        :if={@saudi?}
+        id="settings-arabic"
+        class="grid grid-cols-1 gap-3 border-t border-base-300 pt-3 sm:col-span-2 sm:grid-cols-2"
+      >
+        <legend class="sr-only">Arabic details</legend>
+        <p class="text-xs text-base-content/60 sm:col-span-2">
+          Saudi invoices print these under the English name and address, and the
+          QR code carries the Arabic name. Blank, they use the English.
+        </p>
+        <.field
+          field={f[:company_name_ar]}
+          label="Company Name (Arabic)"
+          dir="rtl"
+          lang="ar"
+          maxlength="160"
+        />
+        <.field
+          field={f[:address_ar]}
+          label="Address (Arabic)"
+          type="textarea"
+          rows="3"
+          dir="rtl"
+          lang="ar"
+        />
+      </fieldset>
     </.form>
     """
   end
@@ -1448,31 +1676,50 @@ defmodule QuantumBillingWeb.SettingsLive do
           <div>
             <dt class="text-xs text-base-content/50">Invoice</dt>
             <dd class="font-semibold tracking-tight break-all">
-              {Settings.next_invoice_number(numbering(@form))}
+              {Settings.numbering_preview(numbering(@form), "invoice")}
             </dd>
           </div>
           <div>
             <dt class="text-xs text-base-content/50">Credit note</dt>
             <dd class="font-semibold tracking-tight break-all">
-              {Settings.next_note_number(numbering(@form), "Credit")}
+              {Settings.numbering_preview(numbering(@form), "credit")}
             </dd>
           </div>
           <div>
             <dt class="text-xs text-base-content/50">Debit note</dt>
             <dd class="font-semibold tracking-tight break-all">
-              {Settings.next_note_number(numbering(@form), "Debit")}
+              {Settings.numbering_preview(numbering(@form), "debit")}
             </dd>
           </div>
           <div>
             <dt class="text-xs text-base-content/50">Quotation</dt>
             <dd class="font-semibold tracking-tight break-all">
-              {Settings.next_quotation_number(numbering(@form))}
+              {Settings.numbering_preview(numbering(@form), "quotation")}
             </dd>
           </div>
         </dl>
 
         <p class="mt-2 text-xs text-base-content/50">
           GST allows up to 16 characters: letters, numbers, - and /.
+          Use <code>{"{FY}"}</code>
+          for 25-26, <code>{"{FYYY}"}</code>
+          for 2025-26, <code>{"{YY}"}</code>
+          for the document's two-digit year, or <code>{"{MM}"}</code>
+          for its month. Only a financial-year token resets the series on 1 April.
+          With one, Next number is the next number in the current financial year.
+        </p>
+
+        <p
+          :if={fixed_series(numbering(@form)) != []}
+          id="settings-number-no-reset"
+          class="mt-2 flex items-start gap-1.5 text-xs text-base-content/70"
+        >
+          <.icon name="hero-exclamation-triangle" class="mt-px size-3.5 shrink-0 text-warning" />
+          <span>
+            {fixed_series(numbering(@form)) |> Enum.join(", ") |> String.capitalize()} numbers never restart. Add
+            <code>{"{FY}"}</code>
+            to a prefix to start a new series each 1 April.
+          </span>
         </p>
       </div>
 
@@ -1508,24 +1755,44 @@ defmodule QuantumBillingWeb.SettingsLive do
             <p class="text-xs text-base-content/60">
               Shown by the Payment Details block in your invoice designs. The UPI ID and its QR code come from Integrations.
             </p>
+            <p :if={!Scope.owner?(@current_scope)} class="mt-1 text-xs text-base-content/60">
+              Only business owners can change these details.
+            </p>
           </div>
         </div>
 
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <.field
             field={f[:bank_account_name]}
+            readonly={!Scope.owner?(@current_scope)}
             label="Account Name"
             placeholder="Acme Traders Pvt Ltd"
           />
-          <.field field={f[:bank_name]} label="Bank" placeholder="HDFC Bank" />
+          <.field
+            field={f[:bank_name]}
+            readonly={!Scope.owner?(@current_scope)}
+            label="Bank"
+            placeholder="HDFC Bank"
+          />
           <.field
             field={f[:bank_account_number]}
+            readonly={!Scope.owner?(@current_scope)}
             label="Account Number"
             inputmode="numeric"
             autocomplete="off"
           />
-          <.field field={f[:bank_ifsc]} label="IFSC" placeholder="HDFC0001234" />
-          <.field field={f[:bank_branch]} label="Branch" placeholder="MG Road, Bengaluru" />
+          <.field
+            field={f[:bank_ifsc]}
+            readonly={!Scope.owner?(@current_scope)}
+            label="IFSC"
+            placeholder="HDFC0001234"
+          />
+          <.field
+            field={f[:bank_branch]}
+            readonly={!Scope.owner?(@current_scope)}
+            label="Branch"
+            placeholder="MG Road, Bengaluru"
+          />
         </div>
       </section>
     </.form>
@@ -1653,15 +1920,10 @@ defmodule QuantumBillingWeb.SettingsLive do
       <% else %>
         <div class="mt-4 space-y-3">
           <.toggle
-            field={f[:cess_enabled]}
-            label="Enable cess"
-            hint="Adds a cess column to invoices and the tax summary."
-          />
-          <.toggle
             field={f[:composition_scheme]}
             label="Registered under the composition scheme"
             hint="Files CMP-08 quarterly instead of GSTR-1 and GSTR-3B monthly."
-          /> <.toggle field={f[:tds_enabled]} label="Deduct TDS on applicable invoices" />
+          />
         </div>
       <% end %>
     </.form>
@@ -1832,8 +2094,19 @@ defmodule QuantumBillingWeb.SettingsLive do
     ~H"""
     <.form :let={f} for={@form} id="settings-form" phx-change="validate" phx-submit="save">
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <.field field={f[:smtp_host]} label="SMTP Server Host" placeholder="smtp.mailgun.org" />
-        <.field field={f[:smtp_port]} label="Port" type="number" placeholder="587" />
+        <.field
+          field={f[:smtp_host]}
+          label="SMTP Server Host"
+          placeholder="smtp.mailgun.org"
+          hint="The host must resolve to a public address. Private network relays require the operator to set SMTP_ALLOW_PRIVATE_RELAY=true."
+        />
+        <.field
+          field={f[:smtp_port]}
+          label="Port"
+          type="number"
+          placeholder="587"
+          hint="Use 25, 465, 587 or 2525."
+        />
         <.field
           field={f[:smtp_username]}
           label="SMTP Username"
@@ -1970,13 +2243,12 @@ defmodule QuantumBillingWeb.SettingsLive do
   defp render_panel(%{section: :customization} = assigns) do
     ~H"""
     <div class="space-y-4">
-      <.form :let={f} for={@form} id="settings-form" phx-change="validate" phx-submit="save">
+      <div>
         <h3 class="text-sm font-semibold tracking-tight">Logo</h3>
 
         <p class="mt-1 text-sm text-base-content/60">
           Used by every template. Falls back to the QuantumBilling mark while empty.
         </p>
-        <input type="hidden" name={f[:doc_logo_path].name} value={f[:doc_logo_path].value} />
         <div class="mt-3 flex flex-wrap items-center gap-3">
           <span
             :if={@organization.doc_logo_path}
@@ -1985,11 +2257,10 @@ defmodule QuantumBillingWeb.SettingsLive do
             <img src={@logo_src} alt="Current logo" class="max-h-10 max-w-full" />
           </span>
 
-          <label class={[secondary_button_class(), "cursor-pointer"]}>
-            <.icon name="hero-arrow-up-tray" class="size-4" /> {if @organization.doc_logo_path,
-              do: "Replace",
-              else: "Upload"} <.live_file_input upload={@uploads.logo} class="hidden" />
-          </label>
+          <.logo_upload
+            upload={@uploads.logo}
+            label={if @organization.doc_logo_path, do: "Replace", else: "Upload"}
+          />
 
           <button
             :if={@organization.doc_logo_path}
@@ -2004,27 +2275,7 @@ defmodule QuantumBillingWeb.SettingsLive do
         <p class="mt-1 text-2xs text-base-content/45">
           PNG, JPEG, GIF or WebP, up to {div(Uploads.max_bytes(), 1_000_000)}MB.
         </p>
-
-        <div :for={entry <- @uploads.logo.entries} class="mt-2 flex items-center gap-2 text-xs">
-          <span class="truncate text-base-content/60">{entry.client_name}</span>
-          <span class="text-base-content/45">{entry.progress}%</span>
-          <button
-            type="button"
-            phx-click="cancel_logo"
-            phx-value-ref={entry.ref}
-            class="text-error hover:underline"
-          >
-            Cancel
-          </button>
-        </div>
-
-        <p
-          :for={error <- upload_errors(@uploads.logo)}
-          class="mt-1 flex items-center gap-1 text-2xs text-error"
-        >
-          <.icon name="hero-exclamation-circle" class="size-3.5 shrink-0" />{upload_message(error)}
-        </p>
-      </.form>
+      </div>
       <hr class="border-base-300" />
       <div>
         <div class="mb-3 flex items-center justify-between gap-3">
@@ -2078,7 +2329,6 @@ defmodule QuantumBillingWeb.SettingsLive do
           templates={@templates}
           invoice={@sample}
           logo={@organization.doc_logo_path}
-          open_tools={@open_tools}
         />
       </div>
     </div>
@@ -2112,7 +2362,12 @@ defmodule QuantumBillingWeb.SettingsLive do
           Upload a previously generated QuantumBilling JSON backup file to restore system state.
         </p>
 
-        <form id="restore-form" phx-submit="restore_backup" class="mt-4 space-y-3">
+        <form
+          id="restore-form"
+          phx-submit="preview_backup"
+          phx-change="backup_changed"
+          class="mt-4 space-y-3"
+        >
           <div class="flex items-center gap-3">
             <label class={[secondary_button_class(), "cursor-pointer"]}>
               <.icon name="hero-arrow-up-tray" class="size-4" /> Choose Backup File
@@ -2144,13 +2399,42 @@ defmodule QuantumBillingWeb.SettingsLive do
 
           <button
             type="submit"
-            phx-disable-with="Restoring…"
+            phx-disable-with="Previewing…"
             disabled={@uploads.backup_file.entries == []}
             class={[action_button_class(), "disabled:opacity-50"]}
           >
-            <.icon name="hero-arrow-path" class="size-4" /> Execute Restore
+            <.icon name="hero-magnifying-glass" class="size-4" /> Preview Restore
           </button>
         </form>
+        <div
+          :if={@backup_preview}
+          id="backup-preview"
+          class="mt-4 rounded-lg border border-base-300 p-4"
+        >
+          <h4 class="font-semibold">Restore preflight</h4>
+          <p class="text-xs">
+            Version {@backup_preview.source_version}; SHA-256 {@backup_preview.digest}
+          </p>
+          <p class="text-xs">Users, sessions and credentials stay local to this installation.</p>
+          <ul :if={@backup_preview.diagnostics != []} class="mt-2 text-xs text-warning">
+            <li :for={diagnostic <- @backup_preview.diagnostics}>{diagnostic}</li>
+          </ul>
+          <ul class="mt-2 text-xs">
+            <li :for={{section, incoming} <- @backup_preview.incoming}>
+              {section}: {incoming} incoming, {@backup_preview.replaced[section]} existing replaced
+            </li>
+          </ul>
+          <button
+            id="confirm-restore"
+            type="button"
+            phx-click="restore_backup"
+            phx-value-digest={@backup_preview.digest}
+            data-confirm="Replace this business's data with the previewed backup?"
+            class={action_button_class()}
+          >
+            Confirm Restore
+          </button>
+        </div>
       </div>
     </div>
     """
@@ -2223,12 +2507,14 @@ defmodule QuantumBillingWeb.SettingsLive do
         <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <.field
             field={f[:upi_vpa]}
+            readonly={!Scope.owner?(@current_scope)}
             label="UPI ID (VPA)"
             placeholder="yourbusiness@okhdfcbank"
             hint="A UPI ID from your bank or PSP — not an email address."
           />
           <.field
             field={f[:upi_payee_name]}
+            readonly={!Scope.owner?(@current_scope)}
             label="Payee Name (optional)"
             placeholder="Shown while the payer confirms"
           />
@@ -2393,6 +2679,38 @@ defmodule QuantumBillingWeb.SettingsLive do
     </div>
     """
   end
+
+  attr :id, :string, required: true
+  attr :title, :string, required: true
+  attr :icon, :string, required: true
+  slot :inner_block, required: true
+
+  # One card of the Company Profile: a small icon heading over its rows.
+  defp profile_group(assigns) do
+    ~H"""
+    <.card
+      as="section"
+      id={@id}
+      padding="p-0"
+      class="transition-shadow duration-200 hover:shadow-sm"
+    >
+      <h3 class="flex items-center gap-2 border-b border-base-200 px-4 py-2.5 text-sm font-semibold">
+        <span class="flex size-6 items-center justify-center rounded-field bg-base-200 text-base-content/60">
+          <.icon name={@icon} class="size-3.5" />
+        </span>
+        {@title}
+      </h3>
+      <dl class="divide-y divide-base-200 px-4 py-3">
+        {render_slot(@inner_block)}
+      </dl>
+    </.card>
+    """
+  end
+
+  defp company_badge_class,
+    do:
+      "inline-flex items-center gap-1 rounded-full border border-base-300 bg-base-200/60 " <>
+        "px-2 py-0.5 text-xs font-medium text-base-content/75"
 
   defp company_display_name(%{organization: organization, current_scope: scope}) do
     if present?(organization.company_name),

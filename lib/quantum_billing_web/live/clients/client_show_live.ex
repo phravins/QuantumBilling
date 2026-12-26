@@ -233,7 +233,6 @@ defmodule QuantumBillingWeb.ClientShowLive do
         </:actions>
       </.header>
 
-      <%!-- Each tile has an id so tests can target it. --%>
       <div id="client-summary" class="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <.summary_tile
           id="client-outstanding"
@@ -298,7 +297,10 @@ defmodule QuantumBillingWeb.ClientShowLive do
               label="Opening balance"
               value={money(@client.opening_balance, @currency, decimals: 2, space: true)}
             />
-            <.detail label="Added" value={format_date(DateTime.to_date(@client.inserted_at))} />
+            <.detail
+              label="Added"
+              value={format_local_date(@client.inserted_at, @current_scope.timezone)}
+            />
           </dl>
         </.card>
 

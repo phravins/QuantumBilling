@@ -10,6 +10,7 @@ defmodule QuantumBillingWeb.API.ActionsTest do
 
   alias QuantumBilling.Audit.AuditLog
   alias QuantumBilling.Invoices.Invoice
+  alias QuantumBilling.Payments.InvoicePayment
   alias QuantumBilling.Repo
 
   defp invoice(attrs \\ %{}) do
@@ -27,7 +28,8 @@ defmodule QuantumBillingWeb.API.ActionsTest do
         |> api_conn()
         |> api_post(~p"/api/v1/invoices/#{invoice.id}/payments", %{
           "reference" => "NEFT-0042",
-          "amount" => 118_000
+          "amount" => 118_000,
+          "method" => "bank_transfer"
         })
 
       assert json_response(conn, 200)["data"]["status"] == "Paid"
@@ -35,6 +37,7 @@ defmodule QuantumBillingWeb.API.ActionsTest do
       paid = Repo.get!(Invoice, invoice.id)
       assert paid.status == "Paid"
       assert paid.razorpay_payment_id == "ext:NEFT-0042"
+      assert Repo.get_by!(InvoicePayment, invoice_id: invoice.id).method == "bank_transfer"
 
       assert Repo.exists?(
                from l in AuditLog,
@@ -52,6 +55,7 @@ defmodule QuantumBillingWeb.API.ActionsTest do
       assert Repo.get!(Invoice, invoice.id).status == "Draft"
 
       raw |> api_conn() |> api_post(path, %{"reference" => "R2", "amount" => 118_000})
+      assert Repo.get_by!(InvoicePayment, invoice_id: invoice.id).method == "other"
       again = raw |> api_conn() |> api_post(path, %{"reference" => "R3", "amount" => 118_000})
       assert json_response(again, 409)["error"]["code"] == "already_paid"
 
@@ -66,6 +70,24 @@ defmodule QuantumBillingWeb.API.ActionsTest do
         })
 
       assert json_response(conn, 409)["error"]["code"] == "cancelled"
+    end
+
+    test "refuses razorpay as the method of a payment recorded through the API" do
+      {raw, _key} = api_key_fixture(["invoices:payments"])
+      invoice = invoice()
+
+      conn =
+        raw
+        |> api_conn()
+        |> api_post(~p"/api/v1/invoices/#{invoice.id}/payments", %{
+          "reference" => "pay_typed_by_hand",
+          "amount" => 118_000,
+          "method" => "razorpay"
+        })
+
+      assert %{"method" => [_]} = json_response(conn, 422)["error"]["fields"]
+      assert Repo.get!(Invoice, invoice.id).status == "Draft"
+      refute Repo.exists?(InvoicePayment)
     end
 
     test "refuses unknown fields and a missing reference" do
@@ -134,6 +156,29 @@ defmodule QuantumBillingWeb.API.ActionsTest do
   end
 
   describe "POST /invoices/:id/e-invoice" do
+    test "rejects domestic B2C with a conflict instead of an internal error" do
+      {raw, _key} = api_key_fixture(["invoices:e_invoice"])
+      invoice = invoice()
+      invoice = Repo.update!(Ecto.Changeset.change(invoice, client_gstin: nil))
+      conn = raw |> api_conn() |> api_post(~p"/api/v1/invoices/#{invoice.id}/e-invoice", %{})
+      assert %{"error" => %{"code" => "einvoice_not_applicable"}} = json_response(conn, 409)
+    end
+
+    # A buyer abroad has no GSTIN, but an export still needs an IRN.
+    test "queues an export without a GSTIN, unlike domestic B2C" do
+      {raw, _key} = api_key_fixture(["invoices:e_invoice"])
+      invoice = invoice()
+
+      invoice =
+        Repo.update!(
+          Ecto.Changeset.change(invoice, client_gstin: nil, invoice_type: "Export Invoice")
+        )
+
+      conn = raw |> api_conn() |> api_post(~p"/api/v1/invoices/#{invoice.id}/e-invoice", %{})
+
+      assert json_response(conn, 202)["data"]["status"] == "queued"
+    end
+
     test "queues registration and says so; a registered invoice says that instead" do
       {raw, _key} = api_key_fixture(["invoices:e_invoice"])
 
@@ -213,7 +258,8 @@ defmodule QuantumBillingWeb.API.ActionsTest do
 
     test "the serializer's fields are exactly the documented ones" do
       assert QuantumBillingWeb.API.V1.CreditNoteJSON.fields() ==
-               ~w(id number date type reason status amounts invoice client_id created_at updated_at)a
+               ~w(id number date type reason status currency currency_exponent amounts invoice
+                  client_id created_at updated_at)a
     end
 
     test "refuse a bad type and fields the API does not take" do
