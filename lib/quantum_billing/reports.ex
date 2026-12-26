@@ -193,7 +193,8 @@ defmodule QuantumBilling.Reports do
               sum(
                 coalesce(i.taxable_value, 0) + coalesce(i.cgst_amount, 0) +
                   coalesce(i.sgst_amount, 0) + coalesce(i.igst_amount, 0) +
-                  coalesce(i.cess_amount, 0) + coalesce(i.vat_amount, 0)
+                  coalesce(i.cess_amount, 0) + coalesce(i.vat_amount, 0) +
+                  coalesce(i.round_off, 0)
               ),
               0
             ),
