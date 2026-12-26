@@ -59,6 +59,18 @@ defmodule QuantumBillingWeb.QuotationsLiveTest do
       assert has_element?(view, "#new-quotation")
     end
 
+    test "numbers the rows in an S.No column, counting on from earlier pages", %{
+      conn: conn,
+      scope: scope
+    } do
+      quotation = quotation_fixture(scope)
+      {:ok, view, _html} = live(conn, ~p"/quotations")
+
+      assert has_element?(view, "thead th", "S.No")
+      assert has_element?(view, "#quotation-#{quotation.id} td.qb-serial-cell:first-child")
+      assert has_element?(view, ~s(#quotations[style="counter-reset: qb-serial 0"]))
+    end
+
     test "search narrows the list", %{conn: conn, scope: scope} do
       bluewave = quotation_fixture(scope, %{"client_name" => "Bluewave Retail"})
       green = quotation_fixture(scope, %{"client_name" => "Green Leaf"})
@@ -189,6 +201,7 @@ defmodule QuantumBillingWeb.QuotationsLiveTest do
       {:ok, view, _html} = live(conn, ~p"/quotations/#{quotation}/edit")
 
       assert has_element?(view, "#quotation-number", quotation.number)
+      refute has_element?(view, "#quotation-revision-warning")
 
       assert {:error, {:live_redirect, %{to: path}}} =
                view
@@ -197,6 +210,15 @@ defmodule QuantumBillingWeb.QuotationsLiveTest do
 
       assert path == "/quotations/#{quotation.id}"
       assert Quotations.get_quotation(quotation.id).client_name == "Renamed Client"
+    end
+
+    test "warns when editing a sent quotation", %{conn: conn, scope: scope} do
+      quotation = quotation_fixture(scope)
+      {:ok, sent} = Quotations.mark_sent(scope, quotation)
+
+      {:ok, view, _html} = live(conn, ~p"/quotations/#{sent}/edit")
+
+      assert has_element?(view, "#quotation-revision-warning")
     end
 
     test "won't open an accepted quotation for editing", %{conn: conn, scope: scope} do

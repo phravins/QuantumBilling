@@ -9,33 +9,25 @@ this page links to it rather than repeating it.
 By contributing, you agree that your contribution is licensed under the
 project's [MIT licence](LICENSE).
 
-Everyone taking part, in issues, pull requests, reviews and on Discord,
-follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+Everyone taking part, in issues, pull requests and reviews, follows the
+[Code of Conduct](CODE_OF_CONDUCT.md).
 
 **Found a security problem?** Don't open a public issue. See
 [Reporting a vulnerability](#reporting-a-vulnerability).
 
-## Winter of Code Social 2026
-
-QuantumBilling is a project in [Winter of Code Social](https://woc.codesocial.tech)
-2026. If you're contributing through the program, these steps apply on top of
-the rest of this guide.
-
-### Register
-
-Register at [woc.codesocial.tech](https://woc.codesocial.tech) before your
-first pull request. Merged pull requests from contributors who haven't
-registered don't earn points.
+## Working on an issue
 
 ### Claim an issue
 
-1. Find an issue labelled `level 1`, `level 2` or `level 3`. For your first
-   contribution, start with a
+1. Find an issue labelled `level 1`, `level 2` or `level 3`; the level is its
+   difficulty. For your first contribution, start with a
    [`level 1` issue](https://github.com/phravins/QuantumBilling/issues?q=is%3Aissue+is%3Aopen+label%3A%22level+1%22).
 2. Comment on the issue to ask for it, and say briefly how you plan to solve it.
-3. Wait until a maintainer or mentor assigns it to you before you start.
+3. Wait until a maintainer assigns it to you before you start.
 4. If there's no update from you for about a week, the issue may be reassigned
    so someone else can pick it up.
+
+Maintainers add the labels; you don't need to.
 
 ### Open your pull request
 
@@ -46,26 +38,10 @@ registered don't earn points.
    your issue's number) and fill in the description as described in
    [Pull requests](#pull-requests).
 
-### Labels and points
-
-Maintainers and mentors add the labels; you don't need to. Each merged pull
-request gets the `wocs` label and one difficulty level:
-
-| Label | Points |
-| --- | --- |
-| `level 1` | 2 |
-| `level 2` | 5 |
-| `level 3` | 11 |
-
-The maintainer or mentors decide the level, and it's final once the pull
-request is merged.
-
 ### Getting help
 
-Ask on the issue itself, or in the QuantumBilling post in **#find-a-project**
-on the [Code Social Discord](https://discord.gg/MSTNyRSPYW). Please keep
-questions there rather than in private messages, so others can learn from the
-answers.
+Ask on the issue itself. Please keep questions there rather than in private
+messages, so others can learn from the answers.
 
 ## AI policy
 
@@ -82,8 +58,7 @@ AI tools are allowed, with these limits:
 - **No bulk generated changes:** large rewrites, mass reformatting, or pull
   requests that don't solve a real issue.
 
-Pull requests that break this policy will be closed, and repeated cases may be
-reported to Team Code Social.
+Pull requests that break this policy will be closed.
 
 ## Before you start
 
@@ -224,11 +199,17 @@ params.
   struct, never cast. A crafted form post must not be able to mark an invoice
   Paid.
 
-### Money is integer paise
+### Money is integer minor units
 
-Store and compute money as integer paise through the `Money` and
-`Money.Paise` APIs. No floats, ever, and verify totals end to end. The API
-sends and receives paise too.
+Store and compute money as integer minor units of the record's currency
+(paise, fils, pence) through the `Money` APIs. Most currencies have two
+decimals; KWD, BHD and OMR have three (`QuantumBilling.Currency.exponent/1`),
+so parse and print with the currency: `Money.parse/2`, `Money.to_input/2`,
+`Money.cast_amount/4` and `Format.money/3`. The one-argument forms and the
+`Money.Paise` type are INR-only, for the GST paths (e-invoice, e-way bill,
+GSTN, UPI). No floats, ever, and verify totals end to end. The API sends and
+receives minor units too, with `currency_exponent` beside each document's
+`currency`.
 
 ### The external API
 

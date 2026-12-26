@@ -13,14 +13,19 @@ defmodule QuantumBillingWeb.InvoiceDoc.Document do
           margin: String.t(),
           base_font: integer(),
           font: String.t(),
+          body_weight: String.t(),
           line_height: String.t(),
           letter_spacing: String.t(),
           paragraph_spacing: String.t(),
           heading_font: String.t(),
           heading_weight: String.t(),
           heading_scale: String.t(),
+          heading_case: String.t(),
+          heading_style: String.t(),
           label_case: String.t(),
+          label_size: String.t(),
           table_density: String.t(),
+          table_header: String.t(),
           numerals: String.t(),
           text_color: String.t(),
           heading_color: String.t(),
@@ -35,7 +40,12 @@ defmodule QuantumBillingWeb.InvoiceDoc.Document do
           space_top: String.t(),
           space_bottom: String.t()
         }
-  @type t :: %__MODULE__{version: integer(), page: page(), blocks: [Block.t()]}
+  @type t :: %__MODULE__{
+          version: integer(),
+          page: page(),
+          blocks: [Block.t()],
+          bilingual: boolean()
+        }
 
   # Mirrors Layout.page_attrs/0 (reading it would be a cycle); LayoutTest checks they agree.
   defstruct version: 1,
@@ -44,14 +54,19 @@ defmodule QuantumBillingWeb.InvoiceDoc.Document do
               margin: "14mm",
               base_font: 12,
               font: "sans",
+              body_weight: "regular",
               line_height: "normal",
               letter_spacing: "normal",
               paragraph_spacing: "normal",
               heading_font: "match",
               heading_weight: "semibold",
               heading_scale: "normal",
+              heading_case: "normal",
+              heading_style: "normal",
               label_case: "upper",
+              label_size: "normal",
               table_density: "normal",
+              table_header: "plain",
               numerals: "proportional",
               text_color: "#18181b",
               heading_color: "text",
@@ -66,7 +81,10 @@ defmodule QuantumBillingWeb.InvoiceDoc.Document do
               space_top: "0mm",
               space_bottom: "0mm"
             },
-            blocks: []
+            blocks: [],
+            # Set only at render time, by `ZatcaLayout.adapt/2`: labels print in
+            # Arabic too and the stylesheet loads the Arabic font. Never saved.
+            bilingual: false
 
   @doc "The block with `id`, or `nil`."
   def block(%__MODULE__{blocks: blocks}, id), do: Enum.find(blocks, &(&1.id == id))

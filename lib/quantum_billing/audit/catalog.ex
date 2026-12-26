@@ -24,6 +24,7 @@ defmodule QuantumBilling.Audit.Catalog do
      :create},
     {"e_invoice_failed", "E-invoice failed", "Invoices", "hero-exclamation-triangle", :danger},
     {"generate_irn", "Generated e-invoice (IRN)", "Invoices", "hero-document-check", :create},
+    {"invoice_irn_cancelled", "Cancelled e-invoice (IRN)", "Invoices", "hero-x-circle", :danger},
     # Quotations
     {"create_quotation", "Created quotation", "Quotations", "hero-document-plus", :create},
     {"update_quotation", "Edited quotation", "Quotations", "hero-pencil-square", :update},
@@ -51,6 +52,7 @@ defmodule QuantumBilling.Audit.Catalog do
     {"generate_e_way_bill", "Generated e-way bill", "E-way bills", "hero-truck", :create},
     {"update_e_way_bill_part_b", "Updated e-way bill vehicle", "E-way bills", "hero-truck",
      :update},
+    {"extend_e_way_bill", "Extended e-way bill validity", "E-way bills", "hero-clock", :update},
     {"cancel_e_way_bill", "Cancelled e-way bill", "E-way bills", "hero-no-symbol", :danger},
     {"bin_e_way_bill", "Moved e-way bill to the Bin", "E-way bills", "hero-trash", :danger},
     {"restore_e_way_bill", "Restored e-way bill from the Bin", "E-way bills",
@@ -68,6 +70,8 @@ defmodule QuantumBilling.Audit.Catalog do
      :update},
     {"recurring_profile_paused", "Paused recurring profile", "Recurring", "hero-pause-circle",
      :info},
+    {"recurring_profile_circuit_broken", "Recurring profile auto-paused (circuit breaker)",
+     "Recurring", "hero-exclamation-triangle", :danger},
     {"recurring_profile_resumed", "Resumed recurring profile", "Recurring", "hero-play-circle",
      :info},
     {"bin_recurring_profile", "Moved recurring profile to the Bin", "Recurring", "hero-trash",
@@ -122,6 +126,7 @@ defmodule QuantumBilling.Audit.Catalog do
      :danger},
     # Team
     {"member_invited", "Invited member", "Team", "hero-user-plus", :create},
+    {"member_account_created", "Created member account", "Team", "hero-user-plus", :create},
     {"invitation_revoked", "Revoked invitation", "Team", "hero-user-minus", :danger},
     {"member_role_changed", "Changed member's role", "Team", "hero-shield-check", :update},
     {"member_removed", "Removed member", "Team", "hero-user-minus", :danger},
@@ -233,7 +238,7 @@ defmodule QuantumBilling.Audit.Catalog do
     field = to_string(field)
 
     field in ~w(subtotal grand_total amount amount_paid taxable_value tax_total discount_total
-                round_off total_value) or
+                round_off total_value accepted_total) or
       String.ends_with?(field, "_amount")
   end
 
@@ -248,6 +253,7 @@ defmodule QuantumBilling.Audit.Catalog do
       "sgst_amount" => "SGST",
       "igst_amount" => "IGST",
       "cess_amount" => "Cess",
+      "accepted_total" => "Accepted total",
       "smtp_password" => "SMTP password",
       "smtp_host" => "SMTP host",
       "smtp_port" => "SMTP port",

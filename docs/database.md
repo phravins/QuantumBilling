@@ -17,7 +17,7 @@ One PostgreSQL database holds shared account data in `public` and separate busin
 | `public` | `rate_limits` | Rate-limit counters shared by every server (UNLOGGED). |
 | `public` | `oban_jobs`, `oban_peers` | Shared background-job storage and leader coordination. |
 | `public` | `schema_migrations` | Ecto's record of shared/public migrations. |
-| Each `biz_N` | `organization_settings`, `clients`, `invoices`, `invoice_items`, `credit_notes`, `e_way_bills`, `e_way_bill_part_b_updates`, `recurring_profiles`, `invoice_templates`, `design_assets`, `notifications`, `email_deliveries`, `audit_logs`, `webhook_events`, `webhook_endpoints`, `webhook_deliveries`, `compliance_tasks`, `compliance_filings`, `calendar_connections`, `calendar_event_links` | The selected business's operational data. |
+| Each `biz_N` | `organization_settings`, `clients`, `invoices`, `invoice_items`, `credit_notes`, `e_way_bills`, `e_way_bill_part_b_updates`, `e_way_bill_extensions`, `recurring_profiles`, `invoice_templates`, `design_assets`, `notifications`, `email_deliveries`, `audit_logs`, `webhook_events`, `webhook_endpoints`, `webhook_deliveries`, `compliance_tasks`, `compliance_filings`, `calendar_connections`, `calendar_event_links` | The selected business's operational data. |
 | Each `biz_N` | `schema_migrations` | Ecto's record of tenant migrations for that schema. |
 
 Business tables do not carry a `business_id` column. Their schema establishes ownership. Consequently, invoice ID `42` in `biz_1` and invoice ID `42` in `biz_2` are different invoices. Invoice numbers, GSTIN uniqueness, public invoice tokens, and webhook event uniqueness are enforced within each business schema.
@@ -86,7 +86,7 @@ Money is stored as integer **minor units** of the record's currency, using `bigi
 
 `invoice_items.quantity` and `invoices.total_quantity` use `numeric(15,3)`, supporting three decimal places. Under GST, `tax_rate` is an integer percentage slab. Under VAT, the line's rate is `tax_rate_bp` in **basis points** (750 is 7.5%) and `tax_rate` is 0. `exchange_rate` is PostgreSQL `numeric` and is not a money column.
 
-Line amounts and tax round half-up to one minor unit. Intra-state GST splits into CGST and SGST without losing an odd paisa. VAT is worked out once per rate group, on that group's taxable total, and each group is stored as a row of `invoices.tax_breakdown`. The grand total rounds half-up to a whole unit only when the invoice's `round_to_whole_units` is true; `round_off` stores the signed difference and is 0 otherwise. Totals are stored on the invoice when saved, preserving the amounts billed at that time.
+Line amounts and tax round half-up to one minor unit. Intra-state GST works out each line's CGST and SGST separately at half its rate, so they are always equal; `invoices.cgst_amount` and `sgst_amount` are the sums over the lines. VAT is worked out once per rate group, on that group's taxable total, and each group is stored as a row of `invoices.tax_breakdown`. The grand total rounds half-up to a whole unit only when the invoice's `round_to_whole_units` is true; `round_off` stores the signed difference and is 0 otherwise. Totals are stored on the invoice when saved, preserving the amounts billed at that time. Saving an invoice beyond Draft again keeps them unless a line or a field they are worked out from changes (`tax_regime`, `place_of_supply`, `company_state`, `reverse_charge`, `prices_include_tax`, `round_to_whole_units`, `currency`).
 
 Sources: [money rules](../lib/quantum_billing/money.ex), [Paise Ecto type](../lib/quantum_billing/money/paise.ex), [currencies](../lib/quantum_billing/currency.ex), [tax engine](../lib/quantum_billing/tax.ex), [money migration](../priv/repo/migrations/20261015112509_convert_money_to_paise.exs), [invoice calculations](../lib/quantum_billing/invoices/invoice.ex).
 
@@ -230,13 +230,13 @@ Application-managed business configuration. A unique index on `singleton` is use
 | `financial_year` | `varchar(255)` | Nullable |
 | `timezone` | `varchar(255)` | Required; `Asia/Kolkata` |
 | `date_format` | `varchar(255)` | Required; `DD MMM YYYY` |
-| `invoice_prefix` | `varchar(255)` | Required; `INV` |
-| `invoice_next_number` | `integer` | Required; `1` |
+| `invoice_prefix` | `varchar(255)` | Required; `INV`. May contain the date tokens `{FY}`, `{FYYY}`, `{YY}` and `{MM}`, but can't start with `{MM}` |
+| `invoice_next_number` | `integer` | Required; `1`. Matches the series' `all` counter in `document_counters`. A prefix with `{FY}` or `{FYYY}` uses that year's counter, not this field |
 | `invoice_number_padding` | `integer` | Required; `4`. Credit and debit notes use it too |
-| `credit_note_prefix`, `debit_note_prefix` | `varchar(255)` | Required; `CN`, `DN` |
-| `credit_note_next_number`, `debit_note_next_number` | `integer` | Required; `1` |
-| `quotation_prefix` | `varchar(255)` | Required; `QT`. Quotations use the invoice padding too |
-| `quotation_next_number` | `integer` | Required; `1` |
+| `credit_note_prefix`, `debit_note_prefix` | `varchar(255)` | Required; `CN`, `DN`. Same tokens as the invoice prefix |
+| `credit_note_next_number`, `debit_note_next_number` | `integer` | Required; `1`. As `invoice_next_number` |
+| `quotation_prefix` | `varchar(255)` | Required; `QT`. Same tokens as the invoice prefix. Quotations use the invoice padding too |
+| `quotation_next_number` | `integer` | Required; `1`. As `invoice_next_number` |
 | `quotation_validity_days` | `integer` | Required; `30`. 1 to 365 (`organization_settings_quotation_validity_valid`). The new-quotation form's default Valid Until |
 | `invoice_due_days` | `integer` | Required; `30` |
 | `invoice_terms` | `text` | Nullable |
@@ -273,6 +273,22 @@ Database and Ecto defaults are not interchangeable: for example, the organizatio
 The regime is a business setting, but every invoice and credit note keeps its own `tax_regime`, so switching between GST and VAT never changes an issued document. Under VAT the India GST features (IRP e-invoice, e-way bills, GSTR-1, the HSN finder and the GST filing calendar) are hidden and refused; their tables and columns stay as they are.
 
 Source: [organization schema and validation sections](../lib/quantum_billing/settings/organization.ex), [settings context](../lib/quantum_billing/settings.ex).
+
+### `document_counters`
+
+The next number of each numbering series, per period.
+
+| Columns | SQL type | Required/default |
+| --- | --- | --- |
+| `series` | `varchar(255)` | Required. `invoice`, `credit`, `debit` or `quotation` (`document_counters_series`) |
+| `period_key` | `varchar(255)` | Required. `all` for a prefix without `{FY}` or `{FYYY}`; otherwise the document date's financial year, such as `2026-27` |
+| `next_number` | `bigint` | Required; `1`. Greater than 0 (`document_counters_positive_next_number`) |
+
+`(series, period_key)` is unique. The tenant migration `20261210041025_create_document_counters` seeded each series' `all` row from `organization_settings`. A financial-year row starts at 1 when the first document dated in that year is numbered, so a backdated document continues its own year's series. An `all` row missing at issue time starts from the organization field, and each issue writes the advanced number to both.
+
+Saving the Settings invoice panel writes a series' Next number to its `all` row and organization field for a fixed prefix, or to the current financial year's row for a financial-year prefix. The panel shows that row's number, so the field it edits is the number the next document dated this year gets. A prefix switched between the two kinds takes the number the preview showed. Renaming a prefix without changing its kind or the Next number leaves the counters as they are.
+
+Source: [counter schema and allocation](../lib/quantum_billing/settings/document_counter.ex), [migration](../priv/repo/tenant_migrations/20261210041025_create_document_counters.exs).
 
 ### `clients`
 
@@ -311,6 +327,7 @@ A saved invoice contains both relationships and snapshots. Editing a customer's 
 | Columns | SQL type | Required/default |
 | --- | --- | --- |
 | `invoice_number` | `varchar(255)` | Required; unique |
+| `numbering_period` | `varchar(255)` | Nullable. The `document_counters` period the number came from: `all` or a financial year such as `2026-27`. Null on invoices numbered before counters existed |
 | `invoice_type` | `varchar(255)` | Required; `Tax Invoice` |
 | `invoice_date` | `date` | Required |
 | `due_date` | `date` | Nullable |
@@ -329,7 +346,8 @@ A saved invoice contains both relationships and snapshots. Editing a customer's 
 | `tax_regime` | `varchar(255)` | Required; `gst`. Snapshot of the business regime when the invoice was raised |
 | `tax_breakdown` | `jsonb` | Required; `[]`. VAT only: one `{name, category, rate_bp, taxable, tax}` row per rate group, amounts in minor units |
 | `company_tax_number`, `client_tax_number` | `varchar(255)` | Nullable; VAT numbers, snapshotted |
-| `reverse_charge` | `boolean` | Required; `false`. VAT only: every line is charged at 0% and the customer accounts for the VAT |
+| `reverse_charge` | `boolean` | Required; `false`. The recipient pays the tax, so none is charged. VAT: every line is charged at 0%. GST: the GST goes to the `rc_*` columns and the client must have a GSTIN |
+| `rc_cgst_amount`, `rc_sgst_amount`, `rc_igst_amount`, `rc_cess_amount` | `bigint` minor units | Required; `0`. GST reverse charge only: the tax the recipient pays. `cgst_amount`…`cess_amount` are then 0 and `grand_total` is `taxable_value` + `round_off`. Added by tenant migration `20261125173748_add_gst_reverse_charge_tax`; existing rows got 0 |
 | `prices_include_tax`, `round_to_whole_units` | `boolean` | Required; `false` and `true`. Snapshots of the business settings |
 | `custom_fields` | `jsonb` | Required; `{}`; see [`field_definitions`](#field_definitions) |
 | `status` | `varchar(255)` | Required; `Draft` |
@@ -343,6 +361,7 @@ A saved invoice contains both relationships and snapshots. Editing a customer's 
 | `export_type` | `varchar(255)` | Nullable; `DOMESTIC` |
 | `lut_number` | `varchar(255)` | Nullable |
 | `razorpay_payment_link_id`, `razorpay_payment_url`, `razorpay_payment_id` | `varchar(255)` | Nullable; payment references |
+| `razorpay_payment_link_amount`, `settled_amount` | `bigint` minor units | Nullable. The first records the balance sent when a link was created. The second records the balance at settlement. A missing snapshot uses the original invoice total. |
 | `public_token` | `varchar(255)` | Nullable in SQL; unique |
 | `deleted_at` | timestamp | Nullable; Bin marker |
 | `quotation_id` | `bigint` FK → same-schema `quotations.id` | Nullable; unique; delete sets `NULL`. The quotation this invoice was converted from. Set only by the conversion, never from params |
@@ -351,7 +370,7 @@ Application statuses are Draft, Pending E-Invoice, E-Invoice Generated, E-Invoic
 
 `invoices_totals_non_negative` checks the taxable value, tax components, grand total, total item count, and total quantity. `round_off` is deliberately excluded because it can be negative. The application requires a line item and rejects a due date before the invoice date; those rules are not database checks.
 
-Invoice number allocation locks the business's organization row using `FOR UPDATE`, inserts the invoice, and advances `invoice_next_number` in the same Ecto transaction. A Draft also consumes a number. Binning or cancelling never returns a number to the series. The unique invoice-number index is the final duplicate backstop.
+Invoice number allocation locks the business's organization row using `FOR UPDATE`, takes the number from the invoice series' `document_counters` row for the invoice date's period, inserts the invoice, and advances that row in the same Ecto transaction, along with `invoice_next_number` when the period is `all`. A failed insert rolls the number back. An invoice numbered in a financial year can't have its date moved to another one. A Draft also consumes a number. Binning or cancelling never returns a number to the series. The unique invoice-number index is the final duplicate backstop.
 
 The changeset generates `public_token` from 24 cryptographically random bytes with an `inv_` prefix. It is stored as a usable bearer token, not hashed or encrypted; anyone with a public invoice URL can access that invoice's public page. SQL nullability preserves compatibility, while normal changeset writes fill a missing token.
 
@@ -393,6 +412,7 @@ Estimates sent before invoicing. A quotation carries the same client and company
 | Columns | SQL type | Required/default |
 | --- | --- | --- |
 | `number` | `varchar(255)` | Required; unique. From the business's quotation series |
+| `numbering_period` | `varchar(255)` | Nullable. The `document_counters` period the number came from: `all` or a financial year such as `2026-27`. Null on quotations numbered before counters existed |
 | `quotation_date`, `valid_until` | `date` | Required |
 | `status` | `varchar(255)` | Required; `Draft`. Draft, Sent, Accepted or Declined |
 | `place_of_supply` | `varchar(255)` | Nullable in SQL; the changeset requires it under GST |
@@ -409,6 +429,7 @@ Estimates sent before invoicing. A quotation carries the same client and company
 | `total_items` | `integer` | Required; `0` |
 | `total_quantity` | `numeric(15,3)` | Required; `0` |
 | `taxable_value`, `cgst_amount`, `sgst_amount`, `igst_amount`, `cess_amount`, `vat_amount`, `round_off`, `grand_total` | `bigint` minor units | Required; `0` |
+| `rc_cgst_amount`, `rc_sgst_amount`, `rc_igst_amount`, `rc_cess_amount` | `bigint` minor units | Required; `0`. As on `invoices`, and carried to the invoice on conversion |
 | `tax_breakdown` | `jsonb` | Required; `[]`. As on `invoices` |
 | `remarks`, `terms` | `text` | Nullable |
 | `template_id` | `bigint` FK → same-schema `invoice_templates.id` | Nullable; delete sets `NULL` |
@@ -420,7 +441,7 @@ Estimates sent before invoicing. A quotation carries the same client and company
 
 `quotations_valid_until_after_date` requires `valid_until >= quotation_date`. Indexes cover unique `number`, unique `public_token`, `status`, `valid_until`, `quotation_date`, `client_id` and `deleted_at`.
 
-**Expired** is not a stored status. A Draft or Sent row whose `valid_until` is before the business's local date reads as Expired, so a list filters it with `status IN ('Draft','Sent') AND valid_until < today`. No job updates the rows. Status changes lock the row `FOR UPDATE` and check the stored status before writing. Number allocation locks the organization row, as invoice numbering does, and advances `quotation_next_number` in the same transaction.
+**Expired** is not a stored status. A Draft or Sent row whose `valid_until` is before the business's local date reads as Expired, so a list filters it with `status IN ('Draft','Sent') AND valid_until < today`. No job updates the rows. Status changes lock the row `FOR UPDATE` and check the stored status before writing. Number allocation locks the organization row and advances the quotation series' counter for the quotation date's period in the same transaction, as invoice numbering does. A quotation numbered in a financial year can't have its date moved to another one.
 
 A quotation is converted when an invoice's `quotation_id` points to it. Conversion locks the quotation row, requires Accepted with no invoice yet, and inserts the invoice in the same transaction; the unique index on `invoices.quotation_id` is the backstop. A converted quotation stays Accepted.
 
@@ -437,12 +458,15 @@ The same columns as [`invoice_items`](#invoice_items), with `quotation_id` (`big
 | Columns | SQL type | Required/default |
 | --- | --- | --- |
 | `note_number` | `varchar(255)` | Required; unique |
+| `numbering_period` | `varchar(255)` | Nullable. The `document_counters` period the number came from: `all` or a financial year such as `2026-27`. Null on notes numbered before counters existed |
 | `note_date` | `date` | Required. The business's local date when raised |
 | `note_type` | `varchar(255)` | Required; `Credit` |
 | `invoice_id` | `bigint` FK → same-schema `invoices.id` | Required; delete cascades |
 | `client_id` | `bigint` FK → same-schema `clients.id` | Required; delete restricts |
 | `reason` | `varchar(255)` | Nullable |
 | `subtotal`, `tax_total`, `grand_total` | `bigint` minor units | Nullable in SQL; `0` |
+| `rc_tax_amount` | `bigint` minor units | Required; `0`. On a note against a GST reverse-charge invoice: its share of the recipient's tax, by taxable value. `tax_total` must then be 0 |
+| `tax_snapshot` | `jsonb` | Nullable. New notes record their reverse-charge treatment and the invoice tax-head amounts used to allocate GST for display. |
 | `status` | `varchar(255)` | Nullable in SQL; `Issued` |
 | `tax_regime` | `varchar(255)` | Required; `gst`. Taken from the original invoice |
 | `tax_breakdown` | `jsonb` | Required; `[]`. VAT only, as on `invoices` |
@@ -450,7 +474,7 @@ The same columns as [`invoice_items`](#invoice_items), with `quotation_id` (`big
 
 Indexes cover unique `note_number`, `note_date`, `invoice_id`, and `client_id`. Application types are Credit/Debit and statuses are Issued/Cancelled/Applied. The changeset requires a non-negative grand total; no corresponding money or status check exists in the baseline SQL.
 
-The context allocates `note_number` from the business's own series: it locks the organization row `FOR UPDATE`, which is the same lock and order invoices take, then inserts the note and advances `credit_note_next_number` or `debit_note_next_number` in one transaction. It sets `note_date` from the business's timezone in that transaction. Neither field is cast from params, and the changeset refuses a number over 16 characters or outside letters, digits, `-` and `/`. The tenant migration `20261120101430_add_note_series_and_note_date` filled `note_date` for existing notes from `inserted_at` converted to IST, and left their numbers unchanged. GSTR-1 filters and dates notes by `note_date`.
+The context allocates `note_number` from the business's own series: it locks the organization row `FOR UPDATE`, which is the same lock and order invoices take, then inserts the note and advances the credit or debit series' counter for the note date's period in one transaction, as invoice numbering does. It sets `note_date` from the business's timezone in that transaction. Neither field is cast from params, and the changeset refuses a number over 16 characters or outside letters, digits, `-` and `/`. The tenant migration `20261120101430_add_note_series_and_note_date` filled `note_date` for existing notes from `inserted_at` converted to IST, and left their numbers unchanged. GSTR-1 filters and dates notes by `note_date`.
 
 Source: [credit-note schema](../lib/quantum_billing/credit_notes/credit_note.ex), [credit-note context](../lib/quantum_billing/credit_notes.ex).
 
@@ -465,29 +489,52 @@ Source: [credit-note schema](../lib/quantum_billing/credit_notes/credit_note.ex)
 | `status` | `varchar(255)` | Required; `Active` |
 | `distance_km` | `integer` | Required |
 | `mode_of_transport` | `varchar(255)` | Required; `Road` |
-| `vehicle_number`, `transporter_id`, `transporter_name` | `varchar(255)` | Nullable |
+| `vehicle_number`, `transporter_id`, `transporter_name` | `varchar(255)` | Nullable; the vehicle is required by the application for Road |
+| `transport_document_number` | `varchar(255)` | Nullable; required by the application for Rail, Air and Ship |
+| `transport_document_date` | `date` | Nullable; as above |
 | `cancelled_at` | timestamp | Nullable |
 | `cancellation_reason` | `varchar(255)` | Nullable |
 | `custom_fields` | `jsonb` | Required; `{}` |
 | `deleted_at` | timestamp | Nullable; Bin marker |
 
-Application statuses stored in this table are Active and Cancelled. E-way bills are an India GST feature: a VAT business cannot create one, and a VAT invoice never has one. Expiry is calculated from validity; it is not an additional persisted status enum. `valid_until` is a naive datetime with no stored offset. The current expiry code compares it to `NaiveDateTime.utc_now()`, and sandbox validity is generated from that same clock; it is not an Ecto `:utc_datetime` column.
+Application statuses stored in this table are Active, Cancelled and Expired. E-way bills are an India GST feature: a VAT business cannot create one, and a VAT invoice never has one. A bill past its validity reads as Expired while it is still stored as Active, so it can be extended; it is stored as Expired when a new bill replaces it, in the same transaction as the new bill's insert. `valid_until` is a naive datetime holding UTC: the expiry code compares it to `NaiveDateTime.utc_now()`, and the screens, export and API convert it to IST. It is not an Ecto `:utc_datetime` column. The `20261125164958` tenant migration moved rows written before it onto this rule: their `valid_until` (23:59:59, meant as Indian time) lost 5 hours 30 minutes, and their `ewb_date` became the Indian date of `inserted_at`. Its `down` adds the 5 hours 30 minutes back.
 
-Indexes cover unique `ewb_number`, `invoice_id`, `status`, `(ewb_date, id)`, substring search on `ewb_number` using GIN trigrams, and binned `deleted_at` rows. `e_way_bills_one_live_bill_per_invoice_index` uniquely covers `invoice_id` where `status <> 'Cancelled' AND deleted_at IS NULL`. This retains old cancelled bills while allowing a replacement. Restoring a binned bill can fail if another live bill has taken its invoice's slot.
+Indexes cover unique `ewb_number`, `invoice_id`, `status`, `(ewb_date, id)`, substring search on `ewb_number` using GIN trigrams, and binned `deleted_at` rows. `e_way_bills_one_live_bill_per_invoice_index` uniquely covers `invoice_id` where `status = 'Active' AND deleted_at IS NULL`. This retains old cancelled and expired bills while allowing a replacement. (Until the `20261125164958` tenant migration it covered `status <> 'Cancelled'`, which is the same set of rows for data written before it.) Restoring a binned bill can fail if another Active bill has taken its invoice's slot.
 
 ### `e_way_bill_part_b_updates`
 
 | Columns | SQL type | Required/default |
 | --- | --- | --- |
 | `e_way_bill_id` | `bigint` FK → same-schema `e_way_bills.id` | Required; delete cascades |
-| `vehicle_number` | `varchar(255)` | Required |
+| `vehicle_number` | `varchar(255)` | Nullable; required by the application for Road |
 | `mode_of_transport` | `varchar(255)` | Required; `Road` |
+| `transport_document_number` | `varchar(255)` | Nullable; required by the application for Rail, Air and Ship |
+| `transport_document_date` | `date` | Nullable; as above |
 | `place`, `reason` | `varchar(255)` | Nullable |
 | `updated_on` | timestamp | Required; transport update time |
 
 `e_way_bill_id` is indexed. A separate child row retains each Part-B vehicle update, instead of replacing a single vehicle column on the invoice.
 
-Sources: [e-way bill schema](../lib/quantum_billing/e_way_bills/e_way_bill.ex), [Part-B schema](../lib/quantum_billing/e_way_bills/part_b_update.ex), [e-way bill table migration and historical backfill](../priv/repo/migrations/20260925103207_create_e_way_bills.exs).
+### `e_way_bill_extensions`
+
+One row per validity extension (Rule 138(10)).
+
+| Columns | SQL type | Required/default |
+| --- | --- | --- |
+| `e_way_bill_id` | `bigint` FK → same-schema `e_way_bills.id` | Required; delete cascades |
+| `previous_valid_until`, `valid_until` | `timestamp(0) without time zone` | Required; UTC, before and after the extension |
+| `reason`, `remarks` | `varchar(255)` | Required |
+| `consignment_status` | `varchar(255)` | Required; `In Movement` or `In Transit` |
+| `transit_type`, `address` | `varchar(255)` | Nullable; set for goods in transit |
+| `from_place`, `from_state`, `from_pincode` | `varchar(255)` | Required; where the goods are |
+| `remaining_distance_km` | `integer` | Required |
+| `mode_of_transport`, `vehicle_number`, `transport_document_number` | `varchar(255)` | Nullable; set for goods in movement |
+| `transport_document_date` | `date` | Nullable |
+| `extended_on` | `timestamp(0)` UTC | Required |
+
+`e_way_bill_id` is indexed. The bill's own `valid_until` is the latest extension's.
+
+Sources: [e-way bill schema](../lib/quantum_billing/e_way_bills/e_way_bill.ex), [Part-B schema](../lib/quantum_billing/e_way_bills/part_b_update.ex), [extension schema](../lib/quantum_billing/e_way_bills/e_way_bill_extension.ex), [e-way bill table migration and historical backfill](../priv/repo/migrations/20260925103207_create_e_way_bills.exs), [expiry, extension and transport-document migration](../priv/repo/tenant_migrations/20261125164958_e_way_bill_expiry_extensions_and_transport_documents.exs).
 
 ### `recurring_profiles`
 
@@ -496,6 +543,7 @@ Sources: [e-way bill schema](../lib/quantum_billing/e_way_bills/e_way_bill.ex), 
 | `title` | `varchar(255)` | Required |
 | `frequency` | `varchar(255)` | Required; `Monthly` |
 | `next_run_date` | `date` | Required |
+| `billing_day` | `smallint` | Required (1–31). Preserves the intended day across short months. |
 | `status` | `varchar(255)` | Required; `Active` |
 | `auto_send_email` | `boolean` | Required; `true` |
 | `client_id` | `bigint` FK → same-schema `clients.id` | Nullable in SQL; delete sets `NULL` |
@@ -583,7 +631,7 @@ The images a business uploaded for its invoice designs (letterhead backgrounds, 
 
 | Columns | SQL type | Required/default |
 | --- | --- | --- |
-| `path` | `varchar(255)` | Required; unique; `/uploads/<hash>.<ext>` |
+| `path` | `varchar(255)` | Required; unique; new uploads use `/uploads/biz_<id>-<hash>.<ext>`. Legacy names without a business prefix remain readable and are retained on removal |
 | `kind` | `varchar(255)` | Required; `image`; `background` or `image` in the application |
 | `inserted_at` | timestamp | Required |
 
@@ -698,6 +746,7 @@ Tasks and reminders added by hand on the Compliance page. GST obligations are ca
 | `remind_days_before` | `integer` | Required; `1` |
 | `custom_category` | `varchar(255)` | Nullable; the user's own category name when `category` is `custom` |
 | `repeat` | `varchar(255)` | Required; `none` (or `weekly`, `monthly`, `quarterly`, `yearly`) |
+| `repeat_scheduled_at` | `timestamp(0)` | Nullable. Records that this occurrence already created its successor. |
 | `private` | `boolean` | Required; `false`. True shows the task and its reminder only to `created_by_id` |
 | `remind_at` | `time(0)` | Nullable; time of day the reminder fires, start of day if null |
 | `email_reminder` | `boolean` | Required; `false`. True also emails the reminder |
@@ -898,9 +947,9 @@ Sources: [schema-transfer migration](../priv/repo/migrations/20261015115410_move
 
 ## 9. Backup boundaries
 
-The application's JSON export is a business-data export, not a full PostgreSQL backup. Format version `3.3` stores money in minor units and can upgrade the supported older `2.0`, `2.1`, `3.0`, `3.1` and `3.2` files on restore; a file older than `3.3` has no quotations and restores with none. Files older than `3.2` were written before VAT, so restore treats every record in them as GST: `tax_regime` `gst`, `vat_amount` 0, an empty `tax_breakdown`, no reverse charge, rounding on, and client `country` `IN`. Files without custom fields restore with `custom_fields` `{}`.
+The application's JSON export is a business-data export, not a full PostgreSQL backup. Format version `3.5` stores money in minor units and can upgrade the supported older `2.0`, `2.1`, `3.0`, `3.1`, `3.2`, `3.3` and `3.4` files on restore; a file older than `3.3` has no quotations and restores with none, a file older than `3.4` has no e-way bill extensions or transport documents, and a file older than `3.5` has no document counters or numbering periods. Restore replaces the counters with the file's, then rebuilds a missing financial-year counter from the highest number among that year's documents, plus one. It never rebuilds an `all` counter: a fixed series starts again from the restored organization field, because a renamed prefix or a note numbered from its invoice can end in digits that aren't the series' count. Files older than `3.2` were written before VAT, so restore treats every record in them as GST: `tax_regime` `gst`, `vat_amount` 0, an empty `tax_breakdown`, no reverse charge, rounding on, and client `country` `IN`. Files without custom fields restore with `custom_fields` `{}`. Files written before GST reverse charge restore with the `rc_*` columns at 0.
 
-The export includes selected organization settings (with the tax regime, VAT number and country, inclusive pricing and rounding) plus, in restore order, field definitions, tax rates, clients, templates, design-asset records, quotations (without `user_id`, which points at `public.users`; with `public_token` and `deleted_at`, so links and Bin state survive), quotation items, invoices (with `quotation_id`), invoice items, e-way bills, Part-B updates, recurring profiles, credit notes, compliance tasks, compliance filings (without `user_id`, as tasks leave out their author), and audit logs. A file written before filings existed restores with none. Every record type that has `custom_fields` exports it. Restore drops a field definition whose object, key or type is not valid. It retains deleted/archived markers. It omits protected credentials, calendar connections and their event links, users, sessions, TOTP enrolments, memberships, business definitions, installation settings, Oban jobs/peers, notifications, email delivery history, and incoming webhook events. Uploaded logo and design-image bytes are not embedded; a path reference alone is not an asset backup. Restore drops `design_assets` rows whose path or kind is malformed. A restored row makes that business the owner of the path, which is the same trust a restore already gives `doc_logo_path`; paths are unguessable content hashes, so only someone who already has the file name can claim it this way.
+The export includes selected organization settings (with the tax regime, VAT number and country, inclusive pricing and rounding) plus, in restore order, document counters, field definitions, tax rates, clients, templates, design-asset records, quotations (without `user_id`, which points at `public.users`; with `public_token` and `deleted_at`, so links and Bin state survive), quotation items, invoices (with `quotation_id`), invoice items, e-way bills, Part-B updates, recurring profiles, credit notes, compliance tasks, compliance filings (without `user_id`, as tasks leave out their author), and audit logs. A file written before filings existed restores with none. Every record type that has `custom_fields` exports it. Restore drops a field definition whose object, key or type is not valid. It retains deleted/archived markers. It omits protected credentials, calendar connections and their event links, users, sessions, TOTP enrolments, memberships, business definitions, installation settings, Oban jobs/peers, notifications, email delivery history, and incoming webhook events. Uploaded logo and design-image bytes are not embedded; a path reference alone is not an asset backup. Restore drops `design_assets` rows whose path or kind is malformed. A restored row makes that business the owner of the path, which is the same trust a restore already gives `doc_logo_path`; paths are unguessable content hashes, so only someone who already has the file name can claim it this way.
 
 Export streams explicit field maps inside one transaction. Restore replaces the listed business tables in one transaction, inserts parents before children in batches, and resynchronizes primary-key sequences. A failure rolls back the transaction. Omitted credentials must be configured separately; the file is not a copy of the application's encryption-key environment.
 

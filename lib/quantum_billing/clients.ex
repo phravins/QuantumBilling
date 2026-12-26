@@ -14,6 +14,7 @@ defmodule QuantumBilling.Clients do
   alias QuantumBilling.Invoices
   alias QuantumBilling.Paging
   alias QuantumBilling.Repo
+  alias QuantumBilling.Settings
   alias QuantumBilling.Webhooks
 
   @doc "Subscribes the caller to client changes."
@@ -143,14 +144,46 @@ defmodule QuantumBilling.Clients do
   defp search_where(query, blank) when blank in [nil, ""], do: query
 
   defp search_where(query, search) do
-    pattern = "%" <> String.trim(search) <> "%"
+    term = String.trim(search)
+    pattern = "%" <> term <> "%"
 
-    where(
-      query,
+    text =
+      dynamic(
+        [c],
+        ilike(c.name, ^pattern) or ilike(c.gstin, ^pattern) or ilike(c.email, ^pattern) or
+          ilike(c.tax_number, ^pattern) or ilike(c.phone, ^pattern)
+      )
+
+    where(query, ^phone_where(text, phone_digits(term)))
+  end
+
+  # A phone is saved as bare digits with its country code apart, so a number
+  # typed or pasted with spaces, dashes, brackets, a leading 0 or its country
+  # code still finds the client.
+  defp phone_where(text, nil), do: text
+
+  defp phone_where(text, {:international, digits}) do
+    dynamic([c], ^text or like(fragment("? || ?", c.phone_country_code, c.phone), ^"+#{digits}%"))
+  end
+
+  defp phone_where(text, {:local, digits}) do
+    dynamic(
       [c],
-      ilike(c.name, ^pattern) or ilike(c.gstin, ^pattern) or ilike(c.email, ^pattern) or
-        ilike(c.tax_number, ^pattern)
+      ^text or like(c.phone, ^"%#{digits}%") or
+        like(fragment("? || ?", c.phone_country_code, c.phone), ^"+#{digits}%")
     )
+  end
+
+  defp phone_digits(term) do
+    if term =~ ~r/\A\+?[\d\s().-]+\z/ do
+      digits = String.replace(term, ~r/\D/, "")
+
+      case {term, String.trim_leading(digits, "0")} do
+        {_term, ""} -> nil
+        {"+" <> _number, _local} -> {:international, digits}
+        {_term, local} -> {:local, local}
+      end
+    end
   end
 
   defp status_where(query, status) when status in [nil, "", "All Status"], do: query
@@ -222,8 +255,8 @@ defmodule QuantumBilling.Clients do
   @doc """
   Builds a changeset for a client form.
   """
-  def change_client(%Client{} = client \\ %Client{}, attrs \\ %{}, regime \\ nil) do
-    Client.changeset(client, attrs, regime || tax_regime())
+  def change_client(%Client{} = client \\ %Client{}, attrs \\ %{}, regime \\ nil, currency \\ nil) do
+    Client.changeset(client, attrs, regime || tax_regime(), currency)
   end
 
   @doc """
@@ -231,7 +264,7 @@ defmodule QuantumBilling.Clients do
   """
   def create_client(attrs) do
     %Client{}
-    |> Client.changeset(attrs, tax_regime())
+    |> Client.changeset(attrs, tax_regime(), Settings.currency_code())
     |> Repo.insert()
     |> announce(:client_created)
     |> Audit.record(:client_created, "Client", &audit_opts/1)
@@ -241,7 +274,7 @@ defmodule QuantumBilling.Clients do
   Updates a client. A save that changes nothing is not logged.
   """
   def update_client(%Client{} = client, attrs) do
-    changeset = Client.changeset(client, attrs, tax_regime())
+    changeset = Client.changeset(client, attrs, tax_regime(), Settings.currency_code())
 
     changeset
     |> Repo.update()
@@ -267,10 +300,11 @@ defmodule QuantumBilling.Clients do
   """
   def import_clients(attrs_list, opts \\ []) when is_list(attrs_list) do
     regime = tax_regime()
+    currency = Settings.currency_code()
     definitions = CustomFields.active_definitions("client")
 
     attrs_list
-    |> insert_all_or_none(regime, definitions)
+    |> insert_all_or_none(regime, definitions, currency)
     |> case do
       {:ok, clients} ->
         Events.broadcast(Events.clients_topic(), {:clients_imported, length(clients)})
@@ -288,12 +322,12 @@ defmodule QuantumBilling.Clients do
     end
   end
 
-  defp insert_all_or_none([], _regime, _definitions), do: {:ok, []}
+  defp insert_all_or_none([], _regime, _definitions, _currency), do: {:ok, []}
 
-  defp insert_all_or_none(attrs_list, regime, definitions) do
+  defp insert_all_or_none(attrs_list, regime, definitions, currency) do
     Repo.transaction(fn ->
       Enum.map(attrs_list, fn attrs ->
-        case attrs |> Import.changeset(regime, definitions) |> Repo.insert() do
+        case attrs |> Import.changeset(regime, definitions, currency) |> Repo.insert() do
           {:ok, client} -> client
           {:error, changeset} -> Repo.rollback(changeset)
         end

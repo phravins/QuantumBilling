@@ -33,6 +33,7 @@ was when the event was queued.
 | `invoice.cancelled` | `invoice` | An invoice is cancelled |
 | `invoice.e_invoice_generated` | `invoice` | An IRN is registered |
 | `invoice.e_invoice_failed` | `invoice` | E-invoice registration fails |
+| `invoice.irn_cancelled` | `invoice` | An IRN is cancelled on the IRP (or a demo IRN locally); `invoice.cancelled` follows |
 | `client.created` | `client` | A client is added |
 | `client.updated` | `client` | A client is edited |
 | `e_way_bill.generated` | `e_way_bill` | An e-way bill is generated |
@@ -148,6 +149,9 @@ its first endpoint, marked **legacy format**. It keeps receiving
 ```json
 {"id": "evt_…", "event": "invoice.paid", "payload": {"invoice_id": 42, "amount": 1180}, "sent_at": "…"}
 ```
+
+`amount` is whole units of the invoice's currency (rupees, dirhams, dinars),
+rounded down.
 
 It's still signed with `x-quantumbilling-signature: sha256=<hex>`, an
 HMAC-SHA256 of the body alone. When you're ready, update the receiver to the

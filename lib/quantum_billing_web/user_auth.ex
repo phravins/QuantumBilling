@@ -325,7 +325,7 @@ defmodule QuantumBillingWeb.UserAuth do
         scope = choose_business(scope, get_session(conn, :business_id))
         Repo.put_business(scope.business)
         Audit.put_actor(user_actor(user, ClientIP.client_ip(conn)))
-        scope = put_tax_regime(scope)
+        scope = put_business_settings(scope)
 
         conn
         |> assign(:current_scope, scope)
@@ -341,6 +341,11 @@ defmodule QuantumBillingWeb.UserAuth do
   defp remember_business(conn, %{id: id}) do
     if get_session(conn, :business_id) == id, do: conn, else: put_session(conn, :business_id, id)
   end
+
+  # Until an owner-given temporary password is replaced, no business is opened,
+  # so nothing that reads the scope's business can serve this account.
+  defp choose_business(%Scope{user: %Accounts.User{password_change_required: true}} = scope, _),
+    do: scope
 
   defp choose_business(%Scope{user: user} = scope, business_id) do
     pairs = Businesses.list_for_user(user)
@@ -508,6 +513,10 @@ defmodule QuantumBillingWeb.UserAuth do
           |> Phoenix.LiveView.redirect(to: ~p"/users/log-in")
 
         {:halt, socket}
+
+      must_set_password?(socket.assigns.current_scope) and
+          socket.view != QuantumBillingWeb.UserLive.SetPassword ->
+        {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/users/set-password")}
 
       socket.assigns.current_scope && socket.assigns.current_scope.user ->
         if Phoenix.LiveView.connected?(socket), do: Accounts.touch_session(session["user_token"])
@@ -752,7 +761,7 @@ defmodule QuantumBillingWeb.UserAuth do
       %Scope{business: business, user: user} = scope ->
         Repo.put_business(business)
         Audit.put_actor(user_actor(user, socket_ip(socket)))
-        Phoenix.Component.assign(socket, :current_scope, put_tax_regime(scope))
+        Phoenix.Component.assign(socket, :current_scope, put_business_settings(scope))
 
       nil ->
         Repo.put_business(nil)
@@ -786,11 +795,17 @@ defmodule QuantumBillingWeb.UserAuth do
   end
 
   # Read once per request or mount, after `Repo` points at the business, so the
-  # sidebar and the GST-only pages need no query of their own.
-  defp put_tax_regime(%Scope{business: %{}, tax_regime: nil} = scope),
-    do: Scope.put_tax_regime(scope, Organization.tax_regime(Settings.get_organization()))
+  # sidebar (its logo) and the GST-only pages need no query of their own.
+  defp put_business_settings(%Scope{business: %{}, tax_regime: nil} = scope) do
+    organization = Settings.get_organization()
 
-  defp put_tax_regime(scope), do: scope
+    scope
+    |> Scope.put_tax_regime(Organization.tax_regime(organization))
+    |> Scope.put_logo(organization.doc_logo_path)
+    |> Scope.put_timezone(organization.timezone)
+  end
+
+  defp put_business_settings(scope), do: scope
 
   @doc "Returns the path to redirect to after log in."
   # Already logged in: redirect to settings.
@@ -843,7 +858,7 @@ defmodule QuantumBillingWeb.UserAuth do
   """
   def require_authenticated_user(conn, _opts) do
     if conn.assigns.current_scope && conn.assigns.current_scope.user do
-      conn
+      send_to_set_password(conn)
     else
       conn
       |> maybe_explain_redirect()
@@ -853,10 +868,27 @@ defmodule QuantumBillingWeb.UserAuth do
     end
   end
 
+  # An account on an owner-given temporary password may only replace it.
+  defp send_to_set_password(conn) do
+    if must_set_password?(conn.assigns.current_scope) and
+         conn.request_path != ~p"/users/set-password" do
+      conn
+      |> redirect(to: ~p"/users/set-password")
+      |> halt()
+    else
+      conn
+    end
+  end
+
+  defp must_set_password?(%Scope{user: %Accounts.User{password_change_required: true}}),
+    do: true
+
+  defp must_set_password?(_scope), do: false
+
   @doc "Plug for file routes: signed-out visitors get the Forbidden page instead of a redirect."
   def require_user_or_forbid(conn, _opts) do
     if conn.assigns.current_scope && conn.assigns.current_scope.user do
-      conn
+      send_to_set_password(conn)
     else
       forbidden(conn)
     end
