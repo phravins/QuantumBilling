@@ -426,17 +426,38 @@ defmodule QuantumBilling.Compliance do
     end
   end
 
-  @doc "When a task repeating as `repeat` next falls due after `date`; nil for none."
+  @doc """
+  Calculates the next occurrence. The two-argument form uses `date.day` as
+  the anchor; recurring task series should pass their saved anchor to arity 3.
+  """
   def next_due_date(%Date{} = date, "weekly"), do: Date.add(date, 7)
-  def next_due_date(%Date{} = date, "monthly"), do: shift_months(date, 1)
-  def next_due_date(%Date{} = date, "quarterly"), do: shift_months(date, 3)
-  def next_due_date(%Date{} = date, "yearly"), do: shift_months(date, 12)
-  def next_due_date(_date, _repeat), do: nil
+  def next_due_date(%Date{} = date, repeat), do: next_due_date(date, repeat, date.day)
+
+  @doc "Calculates a recurrence while preserving its original day of month."
+  def next_due_date(%Date{} = date, "monthly", anchor_day),
+    do: shift_months_on_day(date, 1, anchor_day)
+
+  def next_due_date(%Date{} = date, "quarterly", anchor_day),
+    do: shift_months_on_day(date, 3, anchor_day)
+
+  def next_due_date(%Date{} = date, "yearly", anchor_day),
+    do: shift_months_on_day(date, 12, anchor_day)
+
+  def next_due_date(%Date{} = date, "weekly", _anchor_day), do: Date.add(date, 7)
+  def next_due_date(_date, _repeat, _anchor_day), do: nil
+
+  defp shift_months_on_day(%Date{} = date, count, anchor_day)
+       when is_integer(anchor_day) and anchor_day in 1..31 do
+    target = shift_months(%Date{date | day: 1}, count)
+    Date.new!(target.year, target.month, min(anchor_day, Date.days_in_month(target)))
+  end
 
   defp schedule_next(%Task{repeat_scheduled_at: %DateTime{}}), do: {:ok, nil}
 
   defp schedule_next(%Task{} = task) do
-    case next_due_date(task.due_date, task.repeat) do
+    anchor_day = task.repeat_anchor_day || task.due_date.day
+
+    case next_due_date(task.due_date, task.repeat, anchor_day) do
       nil ->
         {:ok, nil}
 
@@ -451,6 +472,7 @@ defmodule QuantumBilling.Compliance do
           due_date: due_date,
           remind_days_before: task.remind_days_before,
           repeat: task.repeat,
+          repeat_anchor_day: anchor_day,
           private: task.private,
           remind_at: task.remind_at,
           email_reminder: task.email_reminder

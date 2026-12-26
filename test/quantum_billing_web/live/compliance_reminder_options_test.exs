@@ -173,6 +173,72 @@ defmodule QuantumBillingWeb.ComplianceReminderOptionsTest do
       assert Compliance.next_due_date(date, "none") == nil
     end
 
+    test "monthly completion preserves the original day across short months", %{scope: scope} do
+      task = create(scope, %{"due_date" => "2027-01-31", "repeat" => "monthly"})
+
+      assert task.repeat_anchor_day == 31
+      assert {:ok, _done} = Compliance.complete_task(scope, task)
+      february = Enum.find(Compliance.list_tasks(scope), &(&1.status == "open"))
+      assert february.due_date == ~D[2027-02-28]
+      assert february.repeat_anchor_day == 31
+
+      assert {:ok, _done} = Compliance.complete_task(scope, february)
+      march = Enum.find(Compliance.list_tasks(scope), &(&1.status == "open"))
+      assert march.due_date == ~D[2027-03-31]
+      assert march.repeat_anchor_day == 31
+
+      assert {:ok, _done} = Compliance.complete_task(scope, march)
+      april = Enum.find(Compliance.list_tasks(scope), &(&1.status == "open"))
+      assert april.due_date == ~D[2027-04-30]
+      assert april.repeat_anchor_day == 31
+    end
+
+    test "monthly recurrence returns to the 31st after leap February", %{scope: scope} do
+      task = create(scope, %{"due_date" => "2028-01-31", "repeat" => "monthly"})
+      {:ok, _done} = Compliance.complete_task(scope, task)
+      february = Enum.find(Compliance.list_tasks(scope), &(&1.status == "open"))
+      assert february.due_date == ~D[2028-02-29]
+      {:ok, _done} = Compliance.complete_task(scope, february)
+      march = Enum.find(Compliance.list_tasks(scope), &(&1.status == "open"))
+      assert march.due_date == ~D[2028-03-31]
+    end
+
+    test "a January 30 monthly series returns to the 30th", %{scope: scope} do
+      task = create(scope, %{"due_date" => "2027-01-30", "repeat" => "monthly"})
+      {:ok, _done} = Compliance.complete_task(scope, task)
+      february = Enum.find(Compliance.list_tasks(scope), &(&1.status == "open"))
+      assert february.due_date == ~D[2027-02-28]
+      {:ok, _done} = Compliance.complete_task(scope, february)
+      march = Enum.find(Compliance.list_tasks(scope), &(&1.status == "open"))
+      assert march.due_date == ~D[2027-03-30]
+    end
+
+    test "quarterly recurrence preserves its original day", %{scope: scope} do
+      task = create(scope, %{"due_date" => "2027-01-31", "repeat" => "quarterly"})
+      {:ok, _done} = Compliance.complete_task(scope, task)
+      april = Enum.find(Compliance.list_tasks(scope), &(&1.status == "open"))
+      assert april.due_date == ~D[2027-04-30]
+      {:ok, _done} = Compliance.complete_task(scope, april)
+      july = Enum.find(Compliance.list_tasks(scope), &(&1.status == "open"))
+      assert july.due_date == ~D[2027-07-31]
+      {:ok, _done} = Compliance.complete_task(scope, july)
+      october = Enum.find(Compliance.list_tasks(scope), &(&1.status == "open"))
+      assert october.due_date == ~D[2027-10-31]
+    end
+
+    test "manual rescheduling resets the recurrence anchor", %{scope: scope} do
+      task = create(scope, %{"due_date" => "2027-01-31", "repeat" => "monthly"})
+      {:ok, rescheduled} = Compliance.update_task(scope, task, %{"due_date" => "2027-01-30"})
+      assert rescheduled.repeat_anchor_day == 30
+
+      {:ok, _done} = Compliance.complete_task(scope, rescheduled)
+      february = Enum.find(Compliance.list_tasks(scope), &(&1.status == "open"))
+      assert february.due_date == ~D[2027-02-28]
+      {:ok, _done} = Compliance.complete_task(scope, february)
+      march = Enum.find(Compliance.list_tasks(scope), &(&1.status == "open"))
+      assert march.due_date == ~D[2027-03-30]
+    end
+
     test "an unknown repeat is refused", %{scope: scope} do
       assert {:error, changeset} =
                Compliance.create_task(scope, "reminder", attrs(%{"repeat" => "hourly"}))

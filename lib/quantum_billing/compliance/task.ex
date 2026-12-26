@@ -35,6 +35,7 @@ defmodule QuantumBilling.Compliance.Task do
     field :reminded_at, :utc_datetime
     field :custom_category, :string
     field :repeat, :string, default: "none"
+    field :repeat_anchor_day, :integer
     field :repeat_scheduled_at, :utc_datetime
     field :private, :boolean, default: false
     field :remind_at, :time
@@ -48,6 +49,7 @@ defmodule QuantumBilling.Compliance.Task do
   def changeset(%__MODULE__{} = task, attrs) do
     task
     |> cast(attrs, @castable)
+    |> preserve_repeat_anchor()
     |> update_change(:title, &trim/1)
     |> update_change(:notes, &trim/1)
     |> update_change(:custom_category, &trim/1)
@@ -63,6 +65,27 @@ defmodule QuantumBilling.Compliance.Task do
     )
     |> validate_change(:due_date, &validate_due_date/2)
     |> reset_reminder()
+  end
+
+
+  # The recurrence anchor is the intended day of the month, not the clamped
+  # day of an occurrence (e.g. 31 -> February 28 -> March 31).
+  # Editing the due date starts the series from the newly selected day.
+  defp preserve_repeat_anchor(changeset) do
+    case get_change(changeset, :due_date) do
+      %Date{day: day} ->
+        put_change(changeset, :repeat_anchor_day, day)
+
+      nil ->
+        if is_nil(get_field(changeset, :repeat_anchor_day)) do
+          case get_field(changeset, :due_date) do
+            %Date{day: day} -> put_change(changeset, :repeat_anchor_day, day)
+            _ -> changeset
+          end
+        else
+          changeset
+        end
+    end
   end
 
   # A custom category needs its name; any other drops a stale one.
