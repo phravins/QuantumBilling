@@ -248,7 +248,8 @@ defmodule QuantumBillingWeb.PrivacyLive do
           </li>
 
           <li>
-            <strong>In-app notifications</strong> — read ones are pruned when older than 90 days from creation; unread ones are kept until read.
+            <strong>In-app notifications</strong>
+            — read ones are pruned when older than 90 days from creation; unread ones are kept until read.
           </li>
 
           <li>
