@@ -166,8 +166,8 @@ defmodule QuantumBilling.Backup do
   # No author: the file may be restored where that user doesn't exist. Private
   # tasks and "email me" are skipped for the same reason.
   @compliance_task_fields ~w(id title notes category custom_category due_date kind status
-                             completed_at remind_days_before remind_at repeat reminded_at repeat_scheduled_at
-                             inserted_at)a
+                             completed_at remind_days_before remind_at repeat repeat_anchor_day
+                             reminded_at repeat_scheduled_at inserted_at)a
 
   # Returns marked filed. No author, for the same reason as tasks.
   @compliance_filing_fields ~w(id type period_key filed_on arn note inserted_at)a
@@ -876,6 +876,14 @@ defmodule QuantumBilling.Backup do
          %{billing_day: nil, next_run_date: %Date{day: day}} = row
        ),
        do: %{row | billing_day: day}
+
+  # Older backups predate the recurrence anchor. Their original due date is
+  # the best available source for the intended day of month.
+  defp fill_legacy_defaults(
+         ComplianceTask,
+         %{repeat_anchor_day: nil, due_date: %Date{day: day}} = row
+       ),
+       do: %{row | repeat_anchor_day: day}
 
   defp fill_legacy_defaults(_schema, row), do: row
 

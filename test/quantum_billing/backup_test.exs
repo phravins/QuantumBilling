@@ -621,6 +621,7 @@ defmodule QuantumBilling.BackupTest do
           due_date: ~D[2026-11-20],
           remind_days_before: 3,
           repeat: "monthly",
+          repeat_anchor_day: 31,
           repeat_scheduled_at: ~U[2026-11-20 00:00:00Z],
           created_by_id: user.id
         })
@@ -636,7 +637,17 @@ defmodule QuantumBilling.BackupTest do
       assert restored.kind == "reminder"
       assert restored.remind_days_before == 3
       assert restored.repeat_scheduled_at == task.repeat_scheduled_at
+      assert restored.repeat_anchor_day == 31
       assert restored.created_by_id == nil
+
+      legacy_json =
+        json
+        |> Jason.decode!()
+        |> update_in(["compliance_tasks", Access.all()], &Map.delete(&1, "repeat_anchor_day"))
+        |> Jason.encode!()
+
+      assert {:ok, %{compliance_tasks: 1}} = Backup.restore_json(legacy_json)
+      assert Repo.get!(Task, task.id).repeat_anchor_day == 20
     end
 
     test "brings back returns marked filed, without saying who marked them" do
