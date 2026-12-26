@@ -71,15 +71,22 @@ record.
 Deleting a binned invoice for good also deletes its e-way bills. You get one
 `e_way_bill.deleted` for each of them, besides `invoice.deleted`.
 
-Restoring an e-way bill while its invoice is still binned publishes
-`e_way_bill.restored`, but the bill cannot be fetched until the invoice is
-restored too. Reconcile through the API, which returns the current state.
+An e-way bill can only be fetched while its invoice is out of the Bin. Binning
+an invoice hides its e-way bills without an `e_way_bill.binned` for each, and
+restoring an e-way bill while its invoice is still binned publishes
+`e_way_bill.restored` although the bill stays hidden. When `invoice.restored`
+arrives, fetch that invoice's e-way bills again too.
 
 Retries run for about a day, so events can arrive out of order: `invoice.binned`
-can arrive after `invoice.restored`. Compare `created_at` for each record and
-ignore an event older than the one you have already applied. `created_at` has
-second precision, so events with equal timestamps cannot be ordered by it;
-reconcile those through the API, which returns the current state.
+can arrive after `invoice.restored`. Do not use `created_at` to put them back in
+order. It is stamped to the second just after the change is saved, so two
+changes made close together can carry the same time, or even the wrong order.
+Instead:
+
+- Treat `*.binned` and `*.restored` as a cue to fetch the record. `200` means it
+  is live; `404` means it is in the Bin or gone.
+- Treat `*.deleted` as final. The record cannot come back, so once you have it,
+  ignore any event for that record that arrives later.
 
 ## The request
 

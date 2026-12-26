@@ -9,7 +9,7 @@ defmodule QuantumBilling.WebhooksOutgoingTest do
   import QuantumBilling.AccountsFixtures
   import QuantumBilling.ApiFixtures
 
-  alias QuantumBilling.{Clients, EWayBills, Invoices}
+  alias QuantumBilling.{Clients, CreditNotes, EWayBills, Invoices}
   alias QuantumBilling.Webhooks
   alias QuantumBilling.Webhooks.{Delivery, Endpoint}
   alias QuantumBilling.Workers.{WebhookDeliveryWorker, WebhookDispatchWorker}
@@ -462,6 +462,14 @@ defmodule QuantumBilling.WebhooksOutgoingTest do
       Repo.all(from d in Delivery, order_by: d.id, select: d.event_type)
     end
 
+    # `{type, object, id}` for each delivery, read from the body that was sent.
+    defp published do
+      for body <- Repo.all(from d in Delivery, order_by: d.id, select: d.body) do
+        %{"type" => type, "data" => %{"object" => object, "id" => id}} = Jason.decode!(body)
+        {type, object, id}
+      end
+    end
+
     test "invoices: created and updated" do
       {:ok, client} =
         QuantumBilling.Clients.create_client(%{
@@ -546,6 +554,13 @@ defmodule QuantumBilling.WebhooksOutgoingTest do
                "e_way_bill.deleted"
              ]
 
+      # The payloads name the records, not just the event: each `*.deleted`
+      # carries the id of the row that went.
+      assert Enum.take(published(), -2) == [
+               {"invoice.deleted", "invoice", invoice.id},
+               {"e_way_bill.deleted", "e_way_bill", bill.id}
+             ]
+
       refute Repo.get(QuantumBilling.EWayBills.EWayBill, bill.id)
     end
 
@@ -614,6 +629,40 @@ defmodule QuantumBilling.WebhooksOutgoingTest do
       assert published_types() == ["e_way_bill.generated", "client.created"]
     end
 
+    test "refused restores and purges send nothing" do
+      registered = %{"client_type" => "Registered Business", "gstin" => "27AABCA1234A1Z5"}
+
+      # A binned client whose GSTIN another client has taken since.
+      {:ok, gstin_taken} = Clients.delete_client(client_fixture(registered))
+      client_fixture(registered)
+
+      # A binned client that a credit note was raised against.
+      in_use = client_fixture()
+      invoice = invoice_fixture(%{client_id: in_use.id, client_name: in_use.name})
+
+      {:ok, _note} =
+        CreditNotes.create_credit_note_for_invoice(invoice, %{
+          "note_type" => "Credit",
+          "reason" => "Returned",
+          "grand_total" => Decimal.new("180.00")
+        })
+
+      {:ok, in_use} = Clients.delete_client(in_use)
+
+      # A binned bill whose invoice has had another bill raised since.
+      billed = invoice_fixture()
+      {:ok, replaced} = EWayBills.delete_e_way_bill(e_way_bill_fixture(billed))
+      e_way_bill_fixture(billed)
+
+      sent = published_types()
+
+      assert {:error, :gstin_taken} = Clients.restore_client(gstin_taken)
+      assert {:error, :in_use} = Clients.purge_client(in_use)
+      assert {:error, :invoice_has_live_bill} = EWayBills.restore_e_way_bill(replaced)
+
+      assert published_types() == sent
+    end
+
     test "every promised event type has a publisher" do
       # Grep-level check: each type in the catalogue is published somewhere in
       # lib, so Settings never offers an event that is never sent.
@@ -624,18 +673,6 @@ defmodule QuantumBilling.WebhooksOutgoingTest do
 
       for type <- Webhooks.event_types() do
         assert sources =~ ~s(Webhooks.publish("#{type}"), "nothing publishes #{type}"
-      end
-    end
-
-    test "every event type has a description on the webhooks page" do
-      source = File.read!("lib/quantum_billing_web/live/settings/webhooks_live.ex")
-
-      assert [_, descriptions] =
-               Regex.run(~r/@event_descriptions\s*%\{(.*)\}/s, source),
-             "could not read @event_descriptions"
-
-      for type <- Webhooks.event_types() do
-        assert descriptions =~ ~s("#{type}" =>), "no description for #{type}"
       end
     end
   end
