@@ -491,12 +491,18 @@ defmodule QuantumBilling.Payments do
     payment = ledger_attributes(source, payment_id, audit_opts)
 
     case mark_paid(invoice, payment_id, payment, verify) do
+      {:ok, {:rejected, :duplicate_payment}} when source == :razorpay ->
+        reject_payment(invoice, :duplicate_payment, received, payment_id)
+
       {:ok, {:rejected, reason}} ->
         {:error, reason}
 
       {:ok, {:already_paid, current}} ->
         {:ok, current}
 
+      # Two settlements of one payment ID at the same moment: the unique index
+      # refuses the second after its update, so that one rolls back. Inside the
+      # webhook's transaction this raises, and Razorpay's retry is refused above.
       {:error, :duplicate_payment} when source == :razorpay ->
         reject_payment(invoice, :duplicate_payment, received, payment_id)
 
@@ -576,11 +582,16 @@ defmodule QuantumBilling.Payments do
   # CreditNotes takes the same invoice lock before it inserts a note, so
   # verification and settlement use one balance. A rejected gateway payment
   # still commits its audit entry and notification.
+  #
+  # A refusal returns `{:rejected, reason}` rather than rolling back: the
+  # Razorpay webhook runs this inside its own transaction, and a nested
+  # rollback would abort that one too, along with the refusal's audit entry
+  # and notification.
   defp mark_paid(%Invoice{id: id}, payment_id, payment, verify) do
     Repo.transaction(fn ->
       case Repo.one(from(i in Invoice, where: i.id == ^id, lock: "FOR UPDATE")) do
         nil ->
-          Repo.rollback(:invoice_not_found)
+          {:rejected, :invoice_not_found}
 
         invoice ->
           case verify.(invoice) do
@@ -595,12 +606,24 @@ defmodule QuantumBilling.Payments do
     do: {:already_paid, invoice}
 
   defp settle_locked(%Invoice{status: "Cancelled"}, _payment_id, _payment),
-    do: Repo.rollback(:invoice_cancelled)
+    do: {:rejected, :invoice_cancelled}
 
   defp settle_locked(%Invoice{status: "Credited"}, _payment_id, _payment),
-    do: Repo.rollback(:invoice_credited)
+    do: {:rejected, :invoice_credited}
 
   defp settle_locked(invoice, payment_id, payment) do
+    if payment_recorded?(payment[:provider_payment_id]),
+      do: {:rejected, :duplicate_payment},
+      else: record_settlement(invoice, payment_id, payment)
+  end
+
+  defp payment_recorded?(nil), do: false
+
+  defp payment_recorded?(provider_payment_id) do
+    Repo.exists?(from(p in InvoicePayment, where: p.provider_payment_id == ^provider_payment_id))
+  end
+
+  defp record_settlement(invoice, payment_id, payment) do
     changeset =
       Ecto.Changeset.change(invoice,
         status: "Paid",

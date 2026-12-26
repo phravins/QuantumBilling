@@ -353,6 +353,43 @@ defmodule QuantumBillingWeb.PaymentWebhookControllerTest do
     assert length(notifications) == 1
   end
 
+  test "a payment ID already recorded on another invoice is rejected with 200 and one notification",
+       %{conn: conn} do
+    paid = invoice_fixture("INV-7023")
+    other = invoice_fixture("INV-7024")
+
+    paid_body =
+      paid.invoice_number
+      |> payload()
+      |> put_in(["payload", "payment", "entity", "id"], "pay_twice_7023")
+      |> Jason.encode!()
+
+    assert conn |> post_signed(paid_body, event_id: "evt_7023") |> json_response(200)
+
+    other_body =
+      other.invoice_number
+      |> payload()
+      |> put_in(["payload", "payment", "entity", "id"], "pay_twice_7023")
+      |> Jason.encode!()
+
+    rejected = post_signed(build_conn(), other_body, event_id: "evt_7024")
+
+    assert json_response(rejected, 200)["status"] == "rejected"
+    assert json_response(rejected, 200)["reason"] == "duplicate_payment"
+    assert %{status: "rejected"} = Webhooks.get_event("razorpay", "evt_7024")
+    assert Repo.get(Invoice, paid.id).status == "Paid"
+    assert Repo.get(Invoice, other.id).status == "Draft"
+
+    assert [_one] =
+             Repo.all(
+               from n in QuantumBilling.Notifications.Notification,
+                 where: n.dedupe_key == "payment_rejected:pay_twice_7023"
+             )
+
+    again = post_signed(build_conn(), other_body, event_id: "evt_7024")
+    assert json_response(again, 200)["message"] == "Already processed"
+  end
+
   test "a captured payment with no invoice reference is ignored with 200", %{conn: conn} do
     body =
       Jason.encode!(%{
