@@ -7,7 +7,9 @@ defmodule QuantumBilling.WebhooksOutgoingTest do
   use QuantumBilling.DataCase, async: false
 
   import QuantumBilling.AccountsFixtures
+  import QuantumBilling.ApiFixtures
 
+  alias QuantumBilling.{Clients, EWayBills, Invoices}
   alias QuantumBilling.Webhooks
   alias QuantumBilling.Webhooks.{Delivery, Endpoint}
   alias QuantumBilling.Workers.{WebhookDeliveryWorker, WebhookDispatchWorker}
@@ -511,6 +513,107 @@ defmodule QuantumBilling.WebhooksOutgoingTest do
                                    quotation.declined)
     end
 
+    test "invoices: binned, restored and deleted" do
+      invoice = invoice_fixture()
+
+      {:ok, binned} = Invoices.delete_invoice(invoice)
+      {:ok, _} = Invoices.delete_invoice(binned)
+      assert published_types() == ["invoice.binned"]
+
+      {:ok, restored} = Invoices.restore_invoice(binned)
+      {:ok, _} = Invoices.restore_invoice(restored)
+
+      assert published_types() == ["invoice.binned", "invoice.restored"]
+
+      {:ok, binned_again} = Invoices.delete_invoice(restored)
+      {:ok, _} = Invoices.purge_invoice(binned_again)
+
+      assert published_types() ==
+               ["invoice.binned", "invoice.restored", "invoice.binned", "invoice.deleted"]
+    end
+
+    test "purging an invoice also sends e_way_bill.deleted for each of its bills" do
+      invoice = invoice_fixture()
+      bill = e_way_bill_fixture(invoice)
+
+      {:ok, binned} = Invoices.delete_invoice(invoice)
+      {:ok, _} = Invoices.purge_invoice(binned)
+
+      assert published_types() == [
+               "e_way_bill.generated",
+               "invoice.binned",
+               "invoice.deleted",
+               "e_way_bill.deleted"
+             ]
+
+      refute Repo.get(QuantumBilling.EWayBills.EWayBill, bill.id)
+    end
+
+    test "clients: binned, restored and deleted" do
+      client = client_fixture()
+
+      {:ok, binned} = Clients.delete_client(client)
+      {:ok, _} = Clients.delete_client(binned)
+      assert published_types() == ["client.created", "client.binned"]
+
+      {:ok, restored} = Clients.restore_client(binned)
+      {:ok, _} = Clients.restore_client(restored)
+
+      assert published_types() == ["client.created", "client.binned", "client.restored"]
+
+      {:ok, binned_again} = Clients.delete_client(restored)
+      {:ok, _} = Clients.purge_client(binned_again)
+
+      assert published_types() == [
+               "client.created",
+               "client.binned",
+               "client.restored",
+               "client.binned",
+               "client.deleted"
+             ]
+    end
+
+    test "e-way bills: binned, restored and deleted" do
+      invoice = invoice_fixture()
+      bill = e_way_bill_fixture(invoice)
+
+      {:ok, binned} = EWayBills.delete_e_way_bill(bill)
+      {:ok, _} = EWayBills.delete_e_way_bill(binned)
+      assert published_types() == ["e_way_bill.generated", "e_way_bill.binned"]
+
+      {:ok, restored} = EWayBills.restore_e_way_bill(binned)
+      {:ok, _} = EWayBills.restore_e_way_bill(restored)
+
+      assert published_types() == [
+               "e_way_bill.generated",
+               "e_way_bill.binned",
+               "e_way_bill.restored"
+             ]
+
+      {:ok, binned_again} = EWayBills.delete_e_way_bill(restored)
+      {:ok, _} = EWayBills.purge_e_way_bill(binned_again)
+
+      assert published_types() == [
+               "e_way_bill.generated",
+               "e_way_bill.binned",
+               "e_way_bill.restored",
+               "e_way_bill.binned",
+               "e_way_bill.deleted"
+             ]
+    end
+
+    test "failed actions send nothing" do
+      invoice = invoice_fixture()
+      bill = e_way_bill_fixture(invoice)
+      client = client_fixture()
+
+      assert {:error, :not_in_bin} = Invoices.purge_invoice(invoice)
+      assert {:error, :not_in_bin} = EWayBills.purge_e_way_bill(bill)
+      assert {:error, :not_in_bin} = Clients.purge_client(client)
+
+      assert published_types() == ["e_way_bill.generated", "client.created"]
+    end
+
     test "every promised event type has a publisher" do
       # Grep-level check: each type in the catalogue is published somewhere in
       # lib, so Settings never offers an event that is never sent.
@@ -521,6 +624,18 @@ defmodule QuantumBilling.WebhooksOutgoingTest do
 
       for type <- Webhooks.event_types() do
         assert sources =~ ~s(Webhooks.publish("#{type}"), "nothing publishes #{type}"
+      end
+    end
+
+    test "every event type has a description on the webhooks page" do
+      source = File.read!("lib/quantum_billing_web/live/settings/webhooks_live.ex")
+
+      assert [_, descriptions] =
+               Regex.run(~r/@event_descriptions\s*%\{(.*)\}/s, source),
+             "could not read @event_descriptions"
+
+      for type <- Webhooks.event_types() do
+        assert descriptions =~ ~s("#{type}" =>), "no description for #{type}"
       end
     end
   end

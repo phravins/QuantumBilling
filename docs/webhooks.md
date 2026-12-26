@@ -34,10 +34,19 @@ was when the event was queued.
 | `invoice.e_invoice_generated` | `invoice` | An IRN is registered |
 | `invoice.e_invoice_failed` | `invoice` | E-invoice registration fails |
 | `invoice.irn_cancelled` | `invoice` | An IRN is cancelled on the IRP (or a demo IRN locally); `invoice.cancelled` follows |
+| `invoice.binned` | `invoice` | An invoice is moved to the Bin |
+| `invoice.restored` | `invoice` | An invoice is restored from the Bin |
+| `invoice.deleted` | `invoice` | A binned invoice is deleted for good |
 | `client.created` | `client` | A client is added |
 | `client.updated` | `client` | A client is edited |
+| `client.binned` | `client` | A client is moved to the Bin |
+| `client.restored` | `client` | A client is restored from the Bin |
+| `client.deleted` | `client` | A binned client is deleted for good |
 | `e_way_bill.generated` | `e_way_bill` | An e-way bill is generated |
 | `e_way_bill.cancelled` | `e_way_bill` | An e-way bill is cancelled |
+| `e_way_bill.binned` | `e_way_bill` | An e-way bill is moved to the Bin |
+| `e_way_bill.restored` | `e_way_bill` | An e-way bill is restored from the Bin |
+| `e_way_bill.deleted` | `e_way_bill` | A binned e-way bill is deleted for good |
 | `credit_note.created` | `credit_note` | A credit or debit note is raised |
 | `quotation.created` | `quotation` | A quotation is created (in the app or by the API) |
 | `quotation.updated` | `quotation` | A quotation is edited |
@@ -46,6 +55,31 @@ was when the event was queued.
 | `quotation.declined` | `quotation` | A quotation is declined, in the same ways |
 | `quotation.converted` | `quotation` | An invoice is saved from an accepted quotation; `invoice.created` is sent for the invoice too. Fetch the quotation for its `invoice_id` |
 | `webhook.test` | `endpoint` | **Send test** on the webhooks page |
+
+## Binned and deleted records
+
+Binning a record does not remove it. The API returns `404` for a binned
+invoice, client or e-way bill, so a receiver cannot tell "binned" apart from
+"wrong ID" or "wrong business" by fetching it. The `*.binned` and `*.deleted`
+events say when that happened, and `*.restored` says the record can be fetched
+again.
+
+The `*.deleted` events are sent after the row is gone for good. Their payload
+is the same thin `{"object": ..., "id": ...}`; delivery does not load the
+record.
+
+Deleting a binned invoice for good also deletes its e-way bills. You get one
+`e_way_bill.deleted` for each of them, besides `invoice.deleted`.
+
+Restoring an e-way bill while its invoice is still binned publishes
+`e_way_bill.restored`, but the bill cannot be fetched until the invoice is
+restored too. Reconcile through the API, which returns the current state.
+
+Retries run for about a day, so events can arrive out of order: `invoice.binned`
+can arrive after `invoice.restored`. Compare `created_at` for each record and
+ignore an event older than the one you have already applied. `created_at` has
+second precision, so events with equal timestamps cannot be ordered by it;
+reconcile those through the API, which returns the current state.
 
 ## The request
 

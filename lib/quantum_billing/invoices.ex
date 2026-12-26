@@ -1165,21 +1165,71 @@ defmodule QuantumBilling.Invoices do
 
   `opts` may carry `:user_id` for the audit entry.
   """
-  def delete_invoice(%Invoice{} = invoice, opts \\ []) do
-    invoice
-    |> Invoice.bin_changeset()
-    |> Repo.update()
-    |> announce(:bin_invoice, opts)
+  def delete_invoice(invoice, opts \\ [])
+
+  def delete_invoice(%Invoice{} = invoice, opts) do
+    case Repo.transaction(fn ->
+           case Repo.one(from i in Invoice, where: i.id == ^invoice.id, lock: "FOR UPDATE") do
+             nil ->
+               Repo.rollback(:not_found)
+
+             %Invoice{deleted_at: %DateTime{}} = current ->
+               {:noop, current}
+
+             current ->
+               case current |> Invoice.bin_changeset() |> Repo.update() do
+                 {:ok, updated} -> {:transition, updated}
+                 {:error, changeset} -> Repo.rollback({:changeset, changeset})
+               end
+           end
+         end) do
+      {:ok, {:noop, current}} ->
+        {:ok, current}
+
+      {:ok, {:transition, updated}} ->
+        announce({:ok, updated}, :bin_invoice, opts)
+
+      {:error, {:changeset, changeset}} ->
+        {:error, changeset}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
   end
 
   @doc """
   Takes an invoice back out of the Bin.
   """
-  def restore_invoice(%Invoice{} = invoice, opts \\ []) do
-    invoice
-    |> Invoice.restore_changeset()
-    |> Repo.update()
-    |> announce(:restore_invoice, opts)
+  def restore_invoice(invoice, opts \\ [])
+
+  def restore_invoice(%Invoice{} = invoice, opts) do
+    case Repo.transaction(fn ->
+           case Repo.one(from i in Invoice, where: i.id == ^invoice.id, lock: "FOR UPDATE") do
+             nil ->
+               Repo.rollback(:not_found)
+
+             %Invoice{deleted_at: nil} = current ->
+               {:noop, current}
+
+             current ->
+               case current |> Invoice.restore_changeset() |> Repo.update() do
+                 {:ok, updated} -> {:transition, updated}
+                 {:error, changeset} -> Repo.rollback({:changeset, changeset})
+               end
+           end
+         end) do
+      {:ok, {:noop, current}} ->
+        {:ok, current}
+
+      {:ok, {:transition, updated}} ->
+        announce({:ok, updated}, :restore_invoice, opts)
+
+      {:error, {:changeset, changeset}} ->
+        {:error, changeset}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
   end
 
   @doc "Deletes a binned invoice for good. Its e-way bills and credit notes cascade."
@@ -1188,9 +1238,42 @@ defmodule QuantumBilling.Invoices do
   def purge_invoice(%Invoice{deleted_at: nil}, _opts), do: {:error, :not_in_bin}
 
   def purge_invoice(%Invoice{} = invoice, opts) do
-    invoice
-    |> Repo.delete()
-    |> announce(:purge_invoice, opts)
+    case Repo.transaction(fn ->
+           case Repo.one(from i in Invoice, where: i.id == ^invoice.id, lock: "FOR UPDATE") do
+             nil ->
+               Repo.rollback(:not_found)
+
+             %Invoice{deleted_at: nil} ->
+               Repo.rollback(:not_in_bin)
+
+             locked ->
+               bill_query =
+                 from b in QuantumBilling.EWayBills.EWayBill,
+                   where: b.invoice_id == ^locked.id,
+                   select: b.id
+
+               {_count, deleted_bill_ids} = Repo.delete_all(bill_query)
+
+               eway_bill_ids = deleted_bill_ids || []
+
+               case Repo.delete(locked) do
+                 {:ok, deleted} -> {deleted, eway_bill_ids}
+                 {:error, changeset} -> Repo.rollback({:changeset, changeset})
+               end
+           end
+         end) do
+      {:ok, {deleted, eway_bill_ids}} ->
+        announce({:ok, deleted}, :purge_invoice, Keyword.put(opts, :eway_bill_ids, eway_bill_ids))
+
+      {:error, :not_in_bin} ->
+        {:error, :not_in_bin}
+
+      {:error, {:changeset, changeset}} ->
+        {:error, changeset}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
   end
 
   defp announce({:ok, invoice} = result, action, opts) do
@@ -1205,11 +1288,27 @@ defmodule QuantumBilling.Invoices do
       }
     )
 
+    case action do
+      :bin_invoice ->
+        Webhooks.publish("invoice.binned", invoice.id)
+
+      :restore_invoice ->
+        Webhooks.publish("invoice.restored", invoice.id)
+
+      :purge_invoice ->
+        Webhooks.publish("invoice.deleted", invoice.id)
+
+        for bill_id <- Keyword.get(opts, :eway_bill_ids, []) do
+          Webhooks.publish("e_way_bill.deleted", bill_id)
+        end
+
+      _other ->
+        :ok
+    end
+
     broadcast_change(invoice, :invoice_changed)
     result
   end
-
-  defp announce({:error, _changeset} = result, _action, _opts), do: result
 
   defp with_company_snapshot(trusted, organization) do
     Map.merge(trusted, company_snapshot(organization))

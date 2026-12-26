@@ -421,25 +421,68 @@ defmodule QuantumBilling.EWayBills do
   """
   def delete_e_way_bill(bill, opts \\ [])
 
-  def delete_e_way_bill(%EWayBill{deleted_at: %DateTime{}} = bill, _opts), do: {:ok, bill}
-
   def delete_e_way_bill(%EWayBill{} = bill, opts) do
-    bill
-    |> EWayBill.bin_changeset()
-    |> Repo.update()
-    |> announce(:bin_e_way_bill, opts)
+    case Repo.transaction(fn ->
+           case Repo.one(from b in EWayBill, where: b.id == ^bill.id, lock: "FOR UPDATE") do
+             nil ->
+               Repo.rollback(:not_found)
+
+             %EWayBill{deleted_at: %DateTime{}} = current ->
+               {:noop, current}
+
+             current ->
+               case current |> EWayBill.bin_changeset() |> Repo.update() do
+                 {:ok, updated} -> {:transition, updated}
+                 {:error, changeset} -> Repo.rollback({:changeset, changeset})
+               end
+           end
+         end) do
+      {:ok, {:noop, current}} ->
+        {:ok, current}
+
+      {:ok, {:transition, updated}} ->
+        announce({:ok, updated}, :bin_e_way_bill, opts)
+
+      {:error, {:changeset, changeset}} ->
+        {:error, changeset}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
   end
 
   @doc "Restores a bill. Returns `{:error, :invoice_has_live_bill}` if a newer live bill exists."
-  def restore_e_way_bill(%EWayBill{} = bill, opts \\ []) do
-    bill
-    |> EWayBill.restore_changeset()
-    |> Repo.update()
-    |> case do
-      {:error, %Ecto.Changeset{}} -> {:error, :invoice_has_live_bill}
-      result -> result
+  def restore_e_way_bill(bill, opts \\ [])
+
+  def restore_e_way_bill(%EWayBill{} = bill, opts) do
+    case Repo.transaction(fn ->
+           case Repo.one(from b in EWayBill, where: b.id == ^bill.id, lock: "FOR UPDATE") do
+             nil ->
+               Repo.rollback(:not_found)
+
+             %EWayBill{deleted_at: nil} = current ->
+               {:noop, current}
+
+             current ->
+               case current |> EWayBill.restore_changeset() |> Repo.update() do
+                 {:ok, updated} -> {:transition, updated}
+                 {:error, %Ecto.Changeset{}} -> Repo.rollback(:invoice_has_live_bill)
+                 {:error, reason} -> Repo.rollback(reason)
+               end
+           end
+         end) do
+      {:ok, {:noop, current}} ->
+        {:ok, current}
+
+      {:ok, {:transition, updated}} ->
+        announce({:ok, updated}, :restore_e_way_bill, opts)
+
+      {:error, :invoice_has_live_bill} ->
+        {:error, :invoice_has_live_bill}
+
+      {:error, reason} ->
+        {:error, reason}
     end
-    |> announce(:restore_e_way_bill, opts)
   end
 
   @doc "Deletes a binned bill and its Part-B history. Returns `{:error, :not_in_bin}` otherwise."
@@ -448,9 +491,36 @@ defmodule QuantumBilling.EWayBills do
   def purge_e_way_bill(%EWayBill{deleted_at: nil}, _opts), do: {:error, :not_in_bin}
 
   def purge_e_way_bill(%EWayBill{} = bill, opts) do
-    bill
-    |> Repo.delete()
-    |> announce(:purge_e_way_bill, opts)
+    case Repo.transaction(fn ->
+           case Repo.one(from b in EWayBill, where: b.id == ^bill.id, lock: "FOR UPDATE") do
+             nil ->
+               Repo.rollback(:not_found)
+
+             %EWayBill{deleted_at: nil} ->
+               Repo.rollback(:not_in_bin)
+
+             locked ->
+               case Repo.delete(locked) do
+                 {:ok, deleted} -> deleted
+                 {:error, changeset} -> Repo.rollback({:changeset, changeset})
+               end
+           end
+         end) do
+      {:ok, deleted} ->
+        announce({:ok, deleted}, :purge_e_way_bill, opts)
+
+      {:error, :not_found} ->
+        {:error, :not_found}
+
+      {:error, :not_in_bin} ->
+        {:error, :not_in_bin}
+
+      {:error, {:changeset, changeset}} ->
+        {:error, changeset}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
   end
 
   defp announce({:ok, %EWayBill{} = bill} = result, action, opts) do
@@ -458,6 +528,13 @@ defmodule QuantumBilling.EWayBills do
       user_id: Keyword.get(opts, :user_id),
       details: %{ewb_number: bill.ewb_number, invoice_id: bill.invoice_id, status: bill.status}
     )
+
+    case action do
+      :bin_e_way_bill -> Webhooks.publish("e_way_bill.binned", bill.id)
+      :restore_e_way_bill -> Webhooks.publish("e_way_bill.restored", bill.id)
+      :purge_e_way_bill -> Webhooks.publish("e_way_bill.deleted", bill.id)
+      _other -> :ok
+    end
 
     broadcast_change(bill)
     result
