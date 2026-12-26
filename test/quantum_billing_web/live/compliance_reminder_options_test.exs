@@ -140,6 +140,29 @@ defmodule QuantumBillingWeb.ComplianceReminderOptionsTest do
       assert [_only] = Compliance.list_tasks(scope)
     end
 
+    test "a same-title one-off reminder does not cause the series to stop", %{scope: scope} do
+      monthly = create(scope, %{"repeat" => "monthly", "notes" => "Office rent"})
+      next_due = Compliance.next_due_date(monthly.due_date, "monthly")
+
+      create(scope, %{"due_date" => Date.to_iso8601(next_due), "notes" => "Storage rent"})
+
+      assert {:ok, done} = Compliance.complete_task(scope, monthly)
+      assert done.repeat_scheduled_at == done.completed_at
+      assert {:ok, ^done} = Compliance.complete_task(scope, monthly)
+      assert {:ok, reopened} = Compliance.reopen_task(scope, done)
+      assert {:ok, _done_again} = Compliance.complete_task(scope, reopened)
+
+      assert [
+               %{status: "done"},
+               %{due_date: ^next_due, status: "open", repeat: "monthly", notes: "Office rent"},
+               %{due_date: ^next_due, status: "open", repeat: "none", notes: "Storage rent"}
+             ] =
+               Enum.sort_by(
+                 Compliance.list_tasks(scope),
+                 &{Date.to_gregorian_days(&1.due_date), &1.notes}
+               )
+    end
+
     test "next due dates" do
       date = ~D[2027-01-31]
 
@@ -294,6 +317,40 @@ defmodule QuantumBillingWeb.ComplianceReminderOptionsTest do
       assert has_element?(view, "#task-form input[type='time'][name='task[remind_at]']")
       assert has_element?(view, "#task-delivery-options input[name='task[private]']")
       assert has_element?(view, "#task-delivery-options input[name='task[email_reminder]']")
+    end
+  end
+
+  describe "the row's chips" do
+    test "the name stands alone; each option is its own chip on the line below",
+         %{conn: conn, scope: scope} do
+      task =
+        create(scope, %{
+          "category" => "custom",
+          "custom_category" => "Rent",
+          "private" => "true",
+          "repeat" => "weekly",
+          "remind_at" => "09:30",
+          "email_reminder" => "true"
+        })
+
+      {:ok, view, _html} = live(conn, ~p"/compliance")
+      row = "#task-#{task.id}"
+
+      assert has_element?(view, "#{row} td:first-child > p:first-child", "Pay shop rent")
+      refute has_element?(view, "#{row} td:first-child > p:first-child span")
+
+      for {id, text} <- [
+            {"task-private-#{task.id}", "Private"},
+            {"task-category-#{task.id}", "Rent"},
+            {"task-repeat-#{task.id}", "Weekly"}
+          ] do
+        assert has_element?(view, "#{row} div > span##{id}.ring-1", text)
+      end
+
+      assert has_element?(view, "#{row} div > span[title='Added manually']", "Manual")
+      assert has_element?(view, "#{row} div > span", "Reminder")
+      assert has_element?(view, "#{row} div > span", "09:30 AM")
+      assert has_element?(view, "#{row} div > span[title='Also by email']", "Email")
     end
   end
 end

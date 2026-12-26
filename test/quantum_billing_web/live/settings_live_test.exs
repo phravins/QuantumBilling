@@ -18,6 +18,20 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
     ) <> <<System.unique_integer([:positive])::64>>
   end
 
+  test "staff can read payee fields and still save other invoice settings", %{conn: conn} do
+    staff = QuantumBilling.AccountsFixtures.user_fixture()
+    {:ok, view, _} = live(log_in_user(conn, staff), ~p"/settings/invoice")
+
+    assert has_element?(view, "#settings-form_bank_account_number[readonly]")
+    assert has_element?(view, "#settings-form_bank_ifsc[readonly]")
+
+    view
+    |> form("#settings-form", organization: %{"invoice_due_days" => "21"})
+    |> render_submit()
+
+    assert Settings.get_organization().invoice_due_days == 21
+  end
+
   describe "page" do
     test "opens on General with every section in the sidebar", %{conn: conn} do
       {:ok, view, html} = live(conn, ~p"/settings")
@@ -116,7 +130,7 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
       assert has_element?(view, "#company-member-count")
       assert has_element?(view, "#company-danger #company-archive[data-confirm]")
       assert has_element?(view, "#company-edit-details[href='/settings/general']")
-      assert has_element?(view, "#company-edit-designs[href='/settings/customization']")
+      assert has_element?(view, "#company-logo-upload input[type=file]")
       refute has_element?(view, "#settings-form")
     end
 
@@ -313,6 +327,40 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
       assert organization.debit_note_next_number == 3
     end
 
+    test "the invoice panel warns while a series never restarts", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/invoice")
+
+      assert has_element?(view, "#settings-number-no-reset")
+
+      yearly = %{
+        "invoice_prefix" => "INV/{FY}/",
+        "credit_note_prefix" => "CN/{FY}/",
+        "debit_note_prefix" => "DN/{FY}/",
+        "quotation_prefix" => "QT/{FY}/"
+      }
+
+      view |> form("#settings-form", %{"organization" => yearly}) |> render_change()
+      refute has_element?(view, "#settings-number-no-reset")
+
+      view
+      |> form("#settings-form", %{"organization" => %{yearly | "debit_note_prefix" => "DN"}})
+      |> render_change()
+
+      assert view |> element("#settings-number-no-reset") |> render() =~ "Debit note numbers"
+    end
+
+    test "the invoice panel refuses a prefix that starts with the month", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/invoice")
+
+      html =
+        view
+        |> form("#settings-form", %{"organization" => %{"invoice_prefix" => "{MM}/INV/"}})
+        |> render_submit()
+
+      assert html =~ "start with {MM}"
+      assert Settings.get_organization().invoice_prefix == "INV"
+    end
+
     test "the invoice panel refuses numbers longer than GST allows", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/settings/invoice")
 
@@ -341,6 +389,21 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
       |> render_submit()
 
       assert Settings.get_organization().default_gst_rate == 28
+    end
+
+    test "tax switches only offer implemented options and hide unimplemented cess and tds", %{
+      conn: conn
+    } do
+      {:ok, view, html} = live(conn, ~p"/settings/tax")
+
+      # Composition scheme switch is functional and kept
+      assert has_element?(view, "#settings-form_composition_scheme")
+
+      # Cess and TDS switches are hidden so users do not rely on unhandled toggles
+      refute has_element?(view, "#settings-form_cess_enabled")
+      refute has_element?(view, "#settings-form_tds_enabled")
+      refute html =~ "Enable cess"
+      refute html =~ "Deduct TDS on applicable invoices"
     end
   end
 
@@ -495,6 +558,53 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
       refute html =~ "hunter2-after-error"
     end
 
+    test "refuses private relay addresses and non-SMTP ports", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/smtp")
+
+      view
+      |> form("#settings-form", %{
+        "organization" => %{"smtp_host" => "127.0.0.1", "smtp_port" => "5432"}
+      })
+      |> render_change()
+
+      assert has_element?(view, "#settings-form", "cannot point inside")
+      assert has_element?(view, "#settings-form", "must be one of 25, 465, 587 or 252")
+    end
+
+    test "a hostname is looked up on save, not while typing", %{conn: conn} do
+      QuantumBilling.FakeDNS.put("intranet-relay.example.test", [{10, 0, 0, 5}])
+      {:ok, view, _html} = live(conn, ~p"/settings/smtp")
+      params = %{"organization" => %{"smtp_host" => "intranet-relay.example.test"}}
+
+      view |> form("#settings-form", params) |> render_change()
+      refute has_element?(view, "#settings-form", "cannot point inside")
+
+      view |> form("#settings-form", params) |> render_submit()
+      assert has_element?(view, "#settings-form", "cannot point inside")
+      refute Settings.get_organization().smtp_host == "intranet-relay.example.test"
+    end
+
+    test "the operator opt-in allows private relays on custom ports", %{conn: conn} do
+      previous = Application.get_env(:quantum_billing, :smtp_allow_private_relay, false)
+      Application.put_env(:quantum_billing, :smtp_allow_private_relay, true)
+
+      on_exit(fn ->
+        Application.put_env(:quantum_billing, :smtp_allow_private_relay, previous)
+      end)
+
+      {:ok, view, _html} = live(conn, ~p"/settings/smtp")
+
+      view
+      |> form("#settings-form", %{
+        "organization" => %{"smtp_host" => "127.0.0.1", "smtp_port" => "1025"}
+      })
+      |> render_submit()
+
+      organization = Settings.get_organization()
+      assert organization.smtp_host == "127.0.0.1"
+      assert organization.smtp_port == 1025
+    end
+
     test "the password field has a show/hide button", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/settings/smtp")
 
@@ -590,20 +700,6 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
     end
   end
 
-  defp tools_id(template), do: "text-tools-#{template.id}"
-
-  defp page_of(template) do
-    template.id |> Templates.get_template() |> Templates.document_of() |> Map.fetch!(:page)
-  end
-
-  # The toolbar is folded away until its card is opened, so every test that
-  # drives a control has to open that card first.
-  defp open_tools(view, template) do
-    view
-    |> element(~s(button[phx-click=toggle_text_tools][phx-value-id="#{template.id}"]))
-    |> render_click()
-  end
-
   describe "customization" do
     test "seeds a default design and lists it", %{conn: conn} do
       {:ok, _view, html} = live(conn, ~p"/settings/customization")
@@ -614,151 +710,15 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
       assert Templates.default_template().name == "Classic"
     end
 
-    # Each design's toolbar writes that design's stored layout.
-    test "each design has its own text tools", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/settings/customization")
-      first = Templates.default_template()
-      {:ok, second} = Templates.duplicate_template(first)
-
-      assert has_element?(
-               view,
-               ~s(button[phx-click=toggle_text_tools][phx-value-id="#{first.id}"])
-             )
-
-      assert has_element?(
-               view,
-               ~s(button[phx-click=toggle_text_tools][phx-value-id="#{second.id}"])
-             )
-
-      open_tools(view, second)
-
-      assert has_element?(view, ~s(##{tools_id(second)}[phx-change="update_page"]))
-      refute has_element?(view, "##{tools_id(first)}")
-    end
-
-    test "the text tools save typography onto the design they sit in", %{conn: conn} do
+    # Typography lives in the design editor; the cards only preview and act.
+    test "the design cards carry no text tools", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/settings/customization")
       template = Templates.default_template()
-      open_tools(view, template)
 
-      view
-      |> element("##{tools_id(template)}")
-      |> render_change(%{
-        "template_id" => to_string(template.id),
-        "page" => %{
-          "font" => "serif",
-          "base-font" => "13",
-          "line-height" => "relaxed",
-          "heading-weight" => "bold",
-          "label-case" => "normal",
-          "text-color" => "#1d4ed8",
-          "margin" => "18mm"
-        }
-      })
-
-      page = Templates.default_template() |> Templates.document_of() |> Map.fetch!(:page)
-
-      assert page.font == "serif"
-      assert page.base_font == 13
-      assert page.line_height == "relaxed"
-      assert page.heading_weight == "bold"
-      assert page.label_case == "normal"
-      assert page.text_color == "#1d4ed8"
-      assert page.margin == "18mm"
-    end
-
-    # Each advanced setting must survive the XML round trip.
-    test "the advanced controls save too", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/settings/customization")
-      template = Templates.default_template()
-      open_tools(view, template)
-
-      view
-      |> element("##{tools_id(template)}")
-      |> render_change(%{
-        "template_id" => to_string(template.id),
-        "page" => %{
-          "heading-font" => "serif",
-          "heading-scale" => "large",
-          "heading-color" => "accent",
-          "letter-spacing" => "wide",
-          "paragraph-spacing" => "relaxed",
-          "table-density" => "compact",
-          "numerals" => "tabular",
-          "label-color" => "#0f766e",
-          "muted-color" => "#334155",
-          "size" => "Letter"
-        }
-      })
-
-      page = Templates.default_template() |> Templates.document_of() |> Map.fetch!(:page)
-
-      assert page.heading_font == "serif"
-      assert page.heading_scale == "large"
-      assert page.heading_color == "accent"
-      assert page.letter_spacing == "wide"
-      assert page.paragraph_spacing == "relaxed"
-      assert page.table_density == "compact"
-      assert page.numerals == "tabular"
-      assert page.label_color == "#0f766e"
-      assert page.muted_color == "#334155"
-      assert page.size == "Letter"
-    end
-
-    # One card's toolbar must not reach into another card's design.
-    test "a design's tools leave the other designs alone", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/settings/customization")
-      first = Templates.default_template()
-      {:ok, second} = Templates.duplicate_template(first)
-      open_tools(view, second)
-
-      view
-      |> element("##{tools_id(second)}")
-      |> render_change(%{"template_id" => to_string(second.id), "page" => %{"font" => "mono"}})
-
-      assert page_of(second).font == "mono"
-      assert page_of(first).font == "sans"
-    end
-
-    # Colours are interpolated into the stylesheet, so invalid ones are refused.
-    test "the text tools refuse a colour that is not one", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/settings/customization")
-      template = Templates.default_template()
-      open_tools(view, template)
-
-      view
-      |> element("##{tools_id(template)}")
-      |> render_change(%{
-        "template_id" => to_string(template.id),
-        "page" => %{
-          "text-color" => "red; } body { display: none",
-          "label-color" => "url(javascript:alert(1))"
-        }
-      })
-
-      page = page_of(template)
-      assert page.text_color == "#18181b"
-      assert page.label_color == "#71717a"
-    end
-
-    test "clearing formatting puts the typography back", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/settings/customization")
-      template = Templates.default_template()
-      open_tools(view, template)
-
-      view
-      |> element("##{tools_id(template)}")
-      |> render_change(%{
-        "template_id" => to_string(template.id),
-        "page" => %{"font" => "mono", "heading-weight" => "bold", "numerals" => "tabular"}
-      })
-
-      render_click(view, "reset_text", %{"id" => to_string(template.id)})
-
-      page = page_of(template)
-      assert page.font == "sans"
-      assert page.heading_weight == "semibold"
-      assert page.numerals == "proportional"
+      assert has_element?(view, ~s(a[href="/invoice-templates/#{template.id}"]))
+      refute has_element?(view, "button[phx-click=toggle_text_tools]")
+      refute has_element?(view, ~s(form[phx-change="update_page"]))
+      refute has_element?(view, "#text-tools-#{template.id}")
     end
 
     test "duplicating adds a copy that is not the default", %{conn: conn} do
@@ -878,7 +838,7 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
 
       assert template.name == "Letterhead"
       assert QuantumBilling.DesignAssets.owned?(background)
-      on_exit(fn -> QuantumBilling.Uploads.delete(background) end)
+      QuantumBilling.DataCase.remove_upload_on_exit(background)
     end
 
     test "making another design default swaps which one is", %{conn: conn} do
@@ -914,10 +874,10 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
     # The whole point of the upload is a file that survives the request and is
     # then servable, so this asserts on disk rather than on markup.
     test "uploading a logo stores the file and records its path", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/settings/customization")
+      {:ok, view, _html} = live(conn, ~p"/settings/company")
 
       logo =
-        file_input(view, "#settings-form", :logo, [
+        file_input(view, "#company-logo-upload", :logo, [
           %{
             name: "logo.png",
             content: png(),
@@ -925,39 +885,259 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
           }
         ])
 
-      assert render_upload(logo, "logo.png") =~ "100%"
-
-      view |> form("#settings-form", %{"organization" => %{}}) |> render_submit()
+      assert render_upload(logo, "logo.png") =~ "Logo updated."
 
       path = Settings.get_organization().doc_logo_path
-      on_exit(fn -> QuantumBilling.Uploads.delete(path) end)
+      QuantumBilling.DataCase.remove_upload_on_exit(path)
 
       assert String.starts_with?(path, "/uploads/")
       assert File.exists?(Path.join(QuantumBilling.Uploads.directory(), Path.basename(path)))
 
       # And it reaches the document, not just the database.
-      assert render(view) =~ path
+      assert has_element?(view, "#company-logo[src^='data:image/png']")
+
+      # The sidebar's business tile turns into the logo without a reload.
+      assert has_element?(view, "#business-switcher-tile[data-business-logo]")
+      assert has_element?(view, ~s|#app-shell[style*="data:image/png;base64,"]|)
     end
 
-    test "removing a logo clears the setting and unlinks the file", %{conn: conn} do
+    test "the Company Profile removes the logo, and the sidebar falls back to the initial",
+         %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/company")
+      refute has_element?(view, "#company-remove-logo")
+
+      logo =
+        file_input(view, "#company-logo-upload", :logo, [
+          %{name: "logo.png", content: png(), type: "image/png"}
+        ])
+
+      render_upload(logo, "logo.png")
+      path = Settings.get_organization().doc_logo_path
+      QuantumBilling.DataCase.remove_upload_on_exit(path)
+
+      view |> element("#company-remove-logo") |> render_click()
+
+      assert Settings.get_organization().doc_logo_path == nil
+      assert has_element?(view, "#company-initials")
+      refute has_element?(view, "#company-remove-logo")
+      refute has_element?(view, "#business-switcher-tile[data-business-logo]")
+      refute has_element?(view, ~s|#app-shell[style*="--business-logo"]|)
+      # The profile has no form, so removing must not leave a Save button behind.
+      refute has_element?(view, "button[form=settings-form]")
+    end
+
+    test "a page loaded with a logo already saved shows it in the sidebar", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/company")
+
+      logo =
+        file_input(view, "#company-logo-upload", :logo, [
+          %{name: "logo.png", content: png(), type: "image/png"}
+        ])
+
+      render_upload(logo, "logo.png")
+      path = Settings.get_organization().doc_logo_path
+      QuantumBilling.DataCase.remove_upload_on_exit(path)
+
+      {:ok, view, _html} = live(conn, ~p"/clients")
+      assert has_element?(view, "#business-switcher-tile[data-business-logo]")
+      assert has_element?(view, ~s|#app-shell[style*="data:image/png;base64,"]|)
+    end
+
+    # A big logo is not carried inside every page: the sidebar asks /uploads for it.
+    test "a large logo is linked, not inlined", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/company")
+
+      logo =
+        file_input(view, "#company-logo-upload", :logo, [
+          %{
+            name: "big.png",
+            content: png() <> :binary.copy(<<0>>, 150_000),
+            type: "image/png"
+          }
+        ])
+
+      render_upload(logo, "big.png")
+      path = Settings.get_organization().doc_logo_path
+      QuantumBilling.DataCase.remove_upload_on_exit(path)
+
+      assert has_element?(view, "#business-switcher-tile[data-business-logo]")
+      assert has_element?(view, ~s|#app-shell[style*="#{path}?v="]|)
+      refute has_element?(view, ~s|#app-shell[style*="data:"]|)
+    end
+
+    # A saved path whose file is gone (say, a cleaned build folder) must not
+    # draw a broken image: the sidebar and the profile show the initials.
+    test "a logo whose file is missing falls back to the initial", %{conn: conn} do
+      {:ok, _} =
+        Settings.update_section(
+          Settings.get_organization(),
+          %{"doc_logo_path" => "/uploads/biz_1-#{String.duplicate("0", 32)}.png"},
+          :customization
+        )
+
+      {:ok, view, _html} = live(conn, ~p"/settings/company")
+
+      refute has_element?(view, "#business-switcher-tile[data-business-logo]")
+      refute has_element?(view, ~s|#app-shell[style*="--business-logo"]|)
+      assert has_element?(view, "#company-initials")
+      refute has_element?(view, "#company-logo")
+      # Still removable, so the stale path can be cleared.
+      assert has_element?(view, "#company-remove-logo")
+    end
+
+    test "explains size and type validation errors in the picker", %{conn: conn} do
+      for {name, type, bytes, message} <- [
+            {"large.png", "image/png",
+             :binary.copy(<<0>>, QuantumBilling.Uploads.max_bytes() + 1), "larger than 2MB"},
+            {"notes.txt", "text/plain", "notes", "PNG, JPEG, GIF or WebP"}
+          ] do
+        {:ok, view, _} = live(conn, ~p"/settings")
+
+        upload =
+          file_input(view, "#company-logo-upload", :logo, [
+            %{name: name, type: type, content: bytes}
+          ])
+
+        assert {:error, _} = render_upload(upload, name)
+        assert has_element?(view, "#company-logo-upload [role=alert]", message)
+      end
+    end
+
+    test "a rejected image reports the reason without changing the logo", %{conn: conn} do
+      {:ok, view, _} = live(conn, ~p"/settings")
+
+      upload =
+        file_input(view, "#company-logo-upload", :logo, [
+          %{name: "empty.png", content: "not an image", type: "image/png"}
+        ])
+
+      assert render_upload(upload, "empty.png") =~ "does not look like a image/png image"
+      assert is_nil(Settings.get_organization().doc_logo_path)
+    end
+
+    @tag :tmp_dir
+    test "an unavailable upload directory reports the storage error", %{conn: conn, tmp_dir: dir} do
+      saved = Application.fetch_env(:quantum_billing, :uploads_dir)
+      file = Path.join(dir, "ordinary-file")
+      File.write!(file, "")
+      Application.put_env(:quantum_billing, :uploads_dir, Path.join(file, "uploads"))
+
+      on_exit(fn ->
+        case saved do
+          {:ok, previous} -> Application.put_env(:quantum_billing, :uploads_dir, previous)
+          :error -> Application.delete_env(:quantum_billing, :uploads_dir)
+        end
+      end)
+
+      {:ok, view, _} = live(conn, ~p"/settings")
+
+      upload =
+        file_input(view, "#company-logo-upload", :logo, [
+          %{name: "logo.png", content: png(), type: "image/png"}
+        ])
+
+      assert render_upload(upload, "logo.png") =~ "could not be saved"
+      assert is_nil(Settings.get_organization().doc_logo_path)
+    end
+
+    test "a partly uploaded logo shows its progress", %{conn: conn} do
+      {:ok, view, _} = live(conn, ~p"/settings")
+
+      upload =
+        file_input(view, "#company-logo-upload", :logo, [
+          %{name: "logo.png", content: png(), type: "image/png"}
+        ])
+
+      render_upload(upload, "logo.png", 50)
+
+      assert has_element?(
+               view,
+               "#company-logo-upload [role=progressbar][aria-valuenow='50']"
+             )
+
+      assert is_nil(Settings.get_organization().doc_logo_path)
+    end
+
+    # The file is written before the database is, so a failed save must not
+    # leave it behind. A trigger stands in for the database refusing the update.
+    @tag :capture_log
+    test "a logo whose save fails is removed from disk", %{conn: conn} do
+      schema = QuantumBilling.Repo.business_schema!()
+
+      QuantumBilling.Repo.query!("""
+      CREATE FUNCTION "#{schema}".refuse_logo() RETURNS trigger AS $$
+      BEGIN RAISE EXCEPTION 'logo refused'; END $$ LANGUAGE plpgsql
+      """)
+
+      QuantumBilling.Repo.query!("""
+      CREATE TRIGGER refuse_logo BEFORE INSERT OR UPDATE OF doc_logo_path
+      ON "#{schema}".organization_settings
+      FOR EACH ROW EXECUTE FUNCTION "#{schema}".refuse_logo()
+      """)
+
+      {:ok, view, _} = live(conn, ~p"/settings")
+      Process.unlink(view.pid)
+      ref = Process.monitor(view.pid)
+      content = png()
+
+      upload =
+        file_input(view, "#company-logo-upload", :logo, [
+          %{name: "logo.png", content: content, type: "image/png"}
+        ])
+
+      hash = :crypto.hash(:sha256, content) |> Base.encode16(case: :lower) |> binary_part(0, 32)
+      stored = Path.join(QuantumBilling.Uploads.directory(), "#{schema}-#{hash}.png")
+
+      try do
+        render_upload(upload, "logo.png")
+      catch
+        :exit, _ -> :ok
+      end
+
+      assert_receive {:DOWN, ^ref, :process, _, {%Postgrex.Error{}, _}}
+      refute File.exists?(stored)
+    end
+
+    test "removing a logo unlinks only this business's copy", %{conn: conn, user: owner} do
       {:ok, view, _html} = live(conn, ~p"/settings/customization")
 
       logo =
-        file_input(view, "#settings-form", :logo, [
+        file_input(view, "#company-logo-upload", :logo, [
           %{name: "l.png", content: png(), type: "image/png"}
         ])
 
       render_upload(logo, "l.png")
-      view |> form("#settings-form", %{"organization" => %{}}) |> render_submit()
 
       path = Settings.get_organization().doc_logo_path
       on_disk = Path.join(QuantumBilling.Uploads.directory(), Path.basename(path))
       assert File.exists?(on_disk)
 
+      {:ok, other} = QuantumBilling.Businesses.create(owner, %{name: "Second Firm"})
+
+      other_path =
+        QuantumBilling.Repo.with_business(other, fn ->
+          {:ok, uploaded} = QuantumBilling.Uploads.store(on_disk, "image/png")
+
+          {:ok, _} =
+            Settings.update_section(
+              Settings.get_organization(),
+              %{"doc_logo_path" => uploaded},
+              :customization
+            )
+
+          QuantumBilling.DataCase.remove_upload_on_exit(uploaded)
+          uploaded
+        end)
+
       view |> element("button[phx-click=remove_logo]") |> render_click()
 
       assert Settings.get_organization().doc_logo_path == nil
       refute File.exists?(on_disk)
+
+      QuantumBilling.Repo.with_business(other, fn ->
+        assert Settings.get_organization().doc_logo_path == other_path
+        assert {:ok, _, "image/png"} = QuantumBilling.Uploads.locate(Path.basename(other_path))
+      end)
     end
 
     # Each card is a real render of the design, not a name in a list, so a

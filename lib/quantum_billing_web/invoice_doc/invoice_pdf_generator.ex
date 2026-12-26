@@ -11,6 +11,7 @@ defmodule QuantumBillingWeb.InvoicePdfGenerator do
 
   alias QuantumBilling.Invoices.Invoice
   alias QuantumBilling.Templates
+  alias QuantumBilling.Uploads
   alias QuantumBillingWeb.InvoiceDoc.Extras
   alias QuantumBillingWeb.InvoiceDoc.PDF
   alias QuantumBillingWeb.InvoiceDoc.Renderer
@@ -42,36 +43,22 @@ defmodule QuantumBillingWeb.InvoicePdfGenerator do
   end
 
   @doc """
-  Reads a stored logo off disk as a `data:` URI. Absolute URLs, missing or oversized files are left alone.
+  Reads a stored logo from the configured uploads directory as a data URI.
+  Missing, unreadable or oversized uploads are omitted.
   """
-  def inline_logo(nil), do: nil
-
-  def inline_logo("/uploads/" <> _rest = path) do
-    file = Path.join([:code.priv_dir(:quantum_billing), "static", path])
-
-    with {:ok, %File.Stat{size: size}} when size <= 2_000_000 <- File.stat(file),
+  def inline_logo("/uploads/" <> name = path) do
+    with {:ok, file, content_type} <- Uploads.locate(name),
+         {:ok, %File.Stat{size: size}} when size <= 2_000_000 <- File.stat(file),
          {:ok, contents} <- File.read(file) do
-      "data:#{content_type(path)};base64,#{Base.encode64(contents)}"
+      "data:#{content_type};base64,#{Base.encode64(contents)}"
     else
-      _unreadable_or_too_large ->
+      _missing_unreadable_or_too_large ->
         Logger.warning("[InvoicePdfGenerator] could not inline logo #{path}")
-        path
+        nil
     end
   end
 
   def inline_logo(path), do: path
-
-  defp content_type(path) do
-    case Path.extname(path) |> String.downcase() do
-      ".png" -> "image/png"
-      ".jpg" -> "image/jpeg"
-      ".jpeg" -> "image/jpeg"
-      ".gif" -> "image/gif"
-      ".webp" -> "image/webp"
-      ".svg" -> "image/svg+xml"
-      _other -> "application/octet-stream"
-    end
-  end
 
   defp ensure_associations_loaded(%Invoice{} = invoice) do
     items =
@@ -115,6 +102,31 @@ defmodule QuantumBillingWeb.InvoicePdfGenerator do
     |> PDF.render(pdf_opts)
   end
 
+  # The design's paper and margin. Both are cast against fixed lists before they
+  # get here; the guards keep anything else out of the CSS all the same.
+  defp paper_size(%{page: %{size: size}}) when size in ~w(A4 Letter A5 Legal), do: size
+  defp paper_size(_doc), do: "A4"
+
+  defp page_margin(%{page: %{margin: margin}})
+       when margin in ~w(6mm 10mm 14mm 18mm 22mm 26mm),
+       do: margin
+
+  defp page_margin(_doc), do: "14mm"
+
+  # A letterhead runs to the paper's edge, so the page has no margin and the
+  # sheet pads itself by the design's margin instead (Stylesheet's `:pdf` mode).
+  # Only when the image resolved: without it the sheet is not a letterhead and
+  # keeps the page margin.
+  defp pdf_margin(doc, extras) do
+    if letterhead?(doc, extras), do: "0", else: page_margin(doc)
+  end
+
+  defp letterhead?(%{page: %{background: "/" <> _ = path}}, %{images: images})
+       when is_map(images),
+       do: Map.get(images, path) != nil
+
+  defp letterhead?(_doc, _extras), do: false
+
   def render("document.html", assigns) do
     ~H"""
     <!DOCTYPE html>
@@ -124,14 +136,14 @@ defmodule QuantumBillingWeb.InvoicePdfGenerator do
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>{@invoice.invoice_number}</title>
         <style>
-          @page { size: A4; margin: 12mm; }
+          @page { size: <%= paper_size(@doc) %>; margin: <%= pdf_margin(@doc, @extras) %>; }
           body { margin: 0; padding: 16px; font-family: system-ui, -apple-system, sans-serif; background: #ffffff; color: #000000; }
           @media print {
             body { padding: 0; }
             .no-print { display: none !important; }
           }
         </style>
-        <Renderer.stylesheet doc={@doc} />
+        <Renderer.stylesheet doc={@doc} mode={:pdf} fonts={:inline} />
       </head>
       <body>
         <div :if={@print_button} class="no-print" style="margin-bottom: 16px; text-align: right;">
