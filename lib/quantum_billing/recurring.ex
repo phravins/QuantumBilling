@@ -13,7 +13,11 @@ defmodule QuantumBilling.Recurring do
   require Logger
 
   alias QuantumBilling.Audit
+ feat/120-recurring-reverse-charge
+  alias QuantumBilling.Clients.Client
+
   alias QuantumBilling.Compliance
+
   alias QuantumBilling.CustomFields
   alias QuantumBilling.InvoiceNotifier
   alias QuantumBilling.Invoices
@@ -21,6 +25,8 @@ defmodule QuantumBilling.Recurring do
   alias QuantumBilling.Paging
   alias QuantumBilling.Recurring.RecurringProfile
   alias QuantumBilling.Repo
+  alias QuantumBilling.Settings
+  alias QuantumBilling.Settings.Organization
   alias QuantumBilling.Workers.RecurringInvoiceWorker
 
   @default_per_page 10
@@ -100,7 +106,9 @@ defmodule QuantumBilling.Recurring do
   Builds a changeset for a recurring profile.
   """
   def change_profile(%RecurringProfile{} = profile \\ %RecurringProfile{}, attrs \\ %{}) do
-    RecurringProfile.changeset(profile, attrs)
+    profile
+    |> RecurringProfile.changeset(attrs)
+    |> validate_reverse_charge_client()
   end
 
   @doc """
@@ -109,6 +117,7 @@ defmodule QuantumBilling.Recurring do
   def create_profile(attrs) do
     %RecurringProfile{}
     |> RecurringProfile.changeset(attrs)
+    |> validate_reverse_charge_client()
     |> Repo.insert()
     |> Audit.record(:recurring_profile_created, "RecurringProfile", &audit_opts/1)
   end
@@ -123,8 +132,18 @@ defmodule QuantumBilling.Recurring do
   keeps the date it sets. A profile the circuit breaker paused keeps its date,
   so the next run bills the cycle that failed and any due since.
   """
+ feat/120-recurring-reverse-charge
+  def update_profile(%RecurringProfile{} = profile, attrs) do
+    changeset =
+      profile
+      |> RecurringProfile.changeset(attrs)
+      |> validate_reverse_charge_client()
+
+    changes = Audit.changes(changeset, summarize: [:items_json])
+
   def update_profile(%RecurringProfile{} = profile, attrs, today \\ Compliance.local_date()) do
     changeset = RecurringProfile.changeset(profile, attrs)
+
 
     # Decided before skipping, so a resume that moves the date is still a resume.
     action =
@@ -148,6 +167,37 @@ defmodule QuantumBilling.Recurring do
       if changes == %{}, do: :skip, else: [changes: changes] ++ audit_opts(updated)
     end)
   end
+
+ feat/120-recurring-reverse-charge
+  defp validate_reverse_charge_client(changeset) do
+    if Ecto.Changeset.get_field(changeset, :reverse_charge) == true and
+         not Organization.vat?(Settings.get_organization()) do
+      client_id = Ecto.Changeset.get_field(changeset, :client_id)
+
+      case client_id && Repo.get(Client, client_id) do
+        %Client{gstin: gstin} when is_binary(gstin) ->
+          if String.trim(gstin) == "" do
+            Ecto.Changeset.add_error(
+              changeset,
+              :client_id,
+              "must have a GSTIN for reverse-charge billing"
+            )
+          else
+            changeset
+          end
+
+        _ ->
+          Ecto.Changeset.add_error(
+            changeset,
+            :client_id,
+            "must have a GSTIN for reverse-charge billing"
+          )
+      end
+    else
+      changeset
+    end
+  end
+
 
   # A profile the circuit breaker paused keeps its date: the cycle that failed
   # is still owed, so the next run bills it.
@@ -183,6 +233,7 @@ defmodule QuantumBilling.Recurring do
         ),
       else: date
   end
+
 
   @doc """
   Sets a profile's next run date, and its billing day from that date.
@@ -527,11 +578,18 @@ defmodule QuantumBilling.Recurring do
       client_city: client.billing_city,
       client_pincode: client.billing_pin,
       place_of_supply: client.billing_state,
+ feat/120-recurring-reverse-charge
+      invoice_date: today,
+      due_date: Date.add(today, client.payment_terms_days || 30),
+      remarks: "Generated automatically from recurring profile: #{profile.title}",
+      reverse_charge: profile.reverse_charge,
+
       invoice_date: cycle_date,
       due_date: Date.add(cycle_date, client.payment_terms_days || 30),
       remarks:
         "Generated automatically from recurring profile: #{profile.title}\n" <>
           "Period: #{period_text(cycle_date, Date.add(next_date, -1))}",
+
       items: items(profile),
       custom_fields: carried_fields(profile),
       custom_fields_system: true

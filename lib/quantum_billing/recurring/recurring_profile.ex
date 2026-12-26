@@ -24,6 +24,7 @@ defmodule QuantumBilling.Recurring.RecurringProfile do
     field :month_end, :boolean, virtual: true, default: false
     field :status, :string, default: "Active"
     field :auto_send_email, :boolean, default: true
+    field :reverse_charge, :boolean, default: false
     field :items_json, :string
 
     # Failure tracking and circuit breaker
@@ -42,8 +43,12 @@ defmodule QuantumBilling.Recurring.RecurringProfile do
     timestamps(type: :utc_datetime)
   end
 
+ feat/120-recurring-reverse-charge
+  @castable ~w(title frequency next_run_date status auto_send_email reverse_charge client_id items_json)a
+
   @castable ~w(title frequency next_run_date status auto_send_email client_id items_json month_end)a
   @max_circuit_failures 3
+
 
   def changeset(profile, attrs) do
     changeset =
