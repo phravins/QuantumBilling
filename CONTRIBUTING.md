@@ -118,7 +118,11 @@ should say what could happen before it.
 
 ## Checks
 
-There's no CI yet, so reviewers rely on you having run these. Say in the pull
+GitHub Actions runs the `mix precommit` checks on every pull request and on
+pushes to `main` (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)),
+as separate non-modifying steps: compile with warnings as errors, check for
+unused locked dependencies, check formatting and run the tests. CI does not
+run Sobelow. Run the checks locally before you push, and say in the pull
 request that you did.
 
 ```bash
@@ -293,7 +297,10 @@ In the description, cover:
 
 - **What and why:** the problem and how the change solves it. Link the issue.
 - **How you tested it:** the tests you added, and confirmation that
-  `mix precommit` (and Sobelow, if relevant) ran clean.
+  `mix precommit` (and Sobelow, if relevant) ran clean. CI runs the
+  non-modifying equivalents of `mix precommit` (compile, unused dependency
+  check, format check, tests) on the pull request; it does not run Sobelow. A
+  failing check must pass before merge.
 - **Screenshots** for visible UI changes, and confirmation that they pass the
   [accessibility checklist](ACCESSIBILITY.md#contributor-checklist).
 - **Migrations:** whether they're public or tenant, whether they change
