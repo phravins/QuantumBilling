@@ -496,7 +496,10 @@ defmodule QuantumBilling.BackupTest do
         Backup.export_json()
         |> Jason.decode!()
         |> Map.update!("recurring_profiles", fn rows ->
-          Enum.map(rows, &Map.drop(&1, ~w(consecutive_failures last_failed_at last_failure_reason)))
+          Enum.map(
+            rows,
+            &Map.drop(&1, ~w(consecutive_failures last_failed_at last_failure_reason))
+          )
         end)
         |> Jason.encode!()
 

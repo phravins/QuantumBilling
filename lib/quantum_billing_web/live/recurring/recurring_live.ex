@@ -238,7 +238,8 @@ defmodule QuantumBillingWeb.RecurringLive do
     end
   end
 
-  defp items_warning_title(:no_items), do: "No items are set. This profile cannot bill until items are fixed."
+  defp items_warning_title(:no_items),
+    do: "No items are set. This profile cannot bill until items are fixed."
 
   defp items_warning_title(:invalid_items),
     do: "The profile's items are invalid. This profile cannot bill until items are fixed."
@@ -355,6 +356,17 @@ defmodule QuantumBillingWeb.RecurringLive do
                             {p.last_failure_reason}
                           </span>
                         </div>
+                      <% RecurringProfile.paused_for_billing_problem?(p) -> %>
+                        <div class="flex flex-col gap-0.5">
+                          <span id={"recurring-status-#{p.id}"} class="badge badge-ghost text-xs">Paused</span>
+                          <span
+                            id={"recurring-pause-reason-#{p.id}"}
+                            class="text-[10px] text-warning/80 truncate max-w-[160px]"
+                            title={p.last_failure_reason}
+                          >
+                            {p.last_failure_reason}
+                          </span>
+                        </div>
                       <% p.status == "Active" and (p.consecutive_failures || 0) > 0 -> %>
                         <div class="flex flex-col gap-0.5">
                           <span
@@ -385,8 +397,7 @@ defmodule QuantumBillingWeb.RecurringLive do
                           class="badge badge-warning badge-sm text-[10px] gap-1"
                           title={items_warning_title(reason)}
                         >
-                          <.icon name="hero-exclamation-triangle" class="size-3" />
-                          Needs attention
+                          <.icon name="hero-exclamation-triangle" class="size-3" /> Needs attention
                         </span>
                       <% {:ok, _items} -> %>
                     <% end %>
