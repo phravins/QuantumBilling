@@ -486,8 +486,36 @@ defmodule QuantumBilling.RecurringBillingTest do
                  &(&1.action == "recurring_profile_billing_skipped")
                )
 
-      assert [_notification] =
+      assert [notification] =
                Enum.filter(Notifications.recent(), &(&1.title =~ "Recurring Billing Paused"))
+
+      assert notification.body =~ "Fix the profile's items"
+    end
+
+    test "an invoice error outside the items pauses the profile without blaming the items" do
+      # Saved before the state was required, or under VAT before a switch to GST.
+      client =
+        client_fixture()
+        |> Ecto.Changeset.change(billing_state: nil)
+        |> Repo.update!()
+
+      profile = profile_fixture(client, %{auto_send_email: true})
+
+      assert {:skip, :invalid_invoice} = Recurring.process_profile(profile)
+
+      assert Invoices.list_invoices() == []
+      assert Mail.list_recent_deliveries() == []
+
+      paused = Recurring.get_profile!(profile.id)
+      assert paused.status == "Paused"
+      assert paused.last_failure_reason =~ "place_of_supply"
+      assert RecurringProfile.paused_for_billing_problem?(paused)
+
+      assert [notification] =
+               Enum.filter(Notifications.recent(), &(&1.title =~ "Recurring Billing Paused"))
+
+      assert notification.body =~ "Fix the cause"
+      refute notification.body =~ "items"
     end
 
     test "a second run for the same date does not notify again" do
@@ -496,7 +524,9 @@ defmodule QuantumBilling.RecurringBillingTest do
       profile = profile_fixture(client, %{items_json: "[]", next_run_date: day})
 
       assert {:skip, :no_items} = Recurring.process_profile(profile, day)
-      assert {:skip, :not_active} = Recurring.process_profile(Recurring.get_profile!(profile.id), day)
+
+      assert {:skip, :not_active} =
+               Recurring.process_profile(Recurring.get_profile!(profile.id), day)
 
       assert length(
                Enum.filter(

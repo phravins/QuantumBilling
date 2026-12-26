@@ -327,6 +327,19 @@ defmodule QuantumBillingWeb.RecurringLiveTest do
     assert has_element?(view, "#recurring-status-#{profile.id}", "Active")
   end
 
+  test "a profile paused because its invoice failed validation shows the reason", %{conn: conn} do
+    invalid_items = Jason.encode!([%{"description" => "", "quantity" => 0, "rate" => 100}])
+    profile = profile(client(), %{"items_json" => invalid_items})
+
+    assert {:skip, :invalid_items} = Recurring.process_profile(profile)
+
+    {:ok, view, _html} = live(conn, ~p"/recurring")
+
+    assert has_element?(view, "#recurring-status-#{profile.id}", "Paused")
+    assert has_element?(view, "#recurring-pause-reason-#{profile.id}", "Cannot bill:")
+    refute has_element?(view, "#recurring-items-warning-#{profile.id}")
+  end
+
   test "reactivating a profile paused for invalid items keeps the missed date and says so",
        %{conn: conn} do
     profile =

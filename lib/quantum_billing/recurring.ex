@@ -329,16 +329,18 @@ defmodule QuantumBilling.Recurring do
         skip_unbillable_profile(profile, describe_items_failure(reason), reason)
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        skip_unbillable_profile(profile, describe_failure_reason(changeset), :invalid_items)
+        skip_reason = if items_error?(changeset), do: :invalid_items, else: :invalid_invoice
+        skip_unbillable_profile(profile, describe_failure_reason(changeset), skip_reason)
 
       {:error, reason} ->
         handle_billing_failure(profile, reason, today)
     end
   end
 
-  # No invoice or email is created for a profile whose items cannot be billed.
-  # The profile is paused so the daily sweep does not retry it, and the owner
-  # sees the reason in the notification bell, the audit trail and the list.
+  # No invoice or email is created for a profile whose items, or the invoice
+  # built from them, cannot be billed. The profile is paused so the daily sweep
+  # does not retry it, and the owner sees the reason in the notification bell,
+  # the audit trail and the list.
   defp skip_unbillable_profile(%RecurringProfile{} = profile, reason_text, skip_reason) do
     current_profile = Repo.get(RecurringProfile, profile.id) || profile
 
@@ -368,7 +370,7 @@ defmodule QuantumBilling.Recurring do
           title: "Recurring Billing Paused: #{updated.title}",
           body:
             "No invoice was generated and the profile was paused. Reason: #{reason_text}. " <>
-              "Fix the profile's items, then reactivate it.",
+              "#{fix_hint(skip_reason)}, then reactivate it.",
           path: "/recurring",
           dedupe_key:
             "recurring_billing_skipped:#{updated.id}:#{updated.next_run_date && Date.to_iso8601(updated.next_run_date)}"
@@ -382,6 +384,17 @@ defmodule QuantumBilling.Recurring do
 
     {:skip, skip_reason}
   end
+
+  # The invoice failed on its lines, or on the list of lines itself.
+  defp items_error?(%Ecto.Changeset{} = changeset) do
+    changeset
+    |> Ecto.Changeset.traverse_errors(& &1)
+    |> Map.has_key?(:items)
+  end
+
+  # Other invoice errors, such as a client without a state, are not fixed in the items.
+  defp fix_hint(:invalid_invoice), do: "Fix the cause"
+  defp fix_hint(_items_reason), do: "Fix the profile's items"
 
   defp describe_items_failure(:no_items), do: "no items are set"
   defp describe_items_failure(:invalid_items), do: "the items are invalid"
