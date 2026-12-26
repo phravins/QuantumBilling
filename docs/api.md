@@ -347,7 +347,7 @@ set in the application.
 `id`, `number`, `date`, `valid_until`, `status`, `distance_km`,
 `mode_of_transport`, `vehicle_number`, `transporter_id`, `transporter_name`,
 `cancelled_at`, `cancellation_reason`, `invoice` (`{id, number}`),
-`created_at`, `updated_at`. Read-only. `status` is `Active`, `Expired` (past
+`custom_fields`, `created_at`, `updated_at`. Read-only. `status` is `Active`, `Expired` (past
 `valid_until`) or `Cancelled`. E-way bills are an India GST feature; a business
 that switches to VAT can still read the bills it issued before.
 
@@ -420,9 +420,11 @@ cancelled invoice with 422 on `invoice_id`. A credit note that leaves nothing
 to credit on an unpaid invoice makes its status `Credited`; a debit note on it
 makes it owed again. A note follows its
 invoice's tax regime; on a VAT invoice `tax_total` is VAT, spread across the
-invoice's rates in proportion. A note reads back as `id`, `number`, `date`, `type`, `reason`,
+invoice's rates in proportion. `custom_fields` is also accepted, as described
+under [Custom fields](#custom-fields); a `money` value in it is minor units of
+the invoice's currency. A note reads back as `id`, `number`, `date`, `type`, `reason`,
 `status`, `amounts` (`subtotal`, `tax_total`, `grand_total`), `invoice`
-(`{id, number}`), `client_id`, `created_at`, `updated_at`. Notes on an invoice
+(`{id, number}`), `client_id`, `custom_fields`, `created_at`, `updated_at`. Notes on an invoice
 in the Bin are hidden.
 
 `number` comes from the business's credit-note (`CN-0001`…) or debit-note
