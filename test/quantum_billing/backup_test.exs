@@ -755,6 +755,17 @@ defmodule QuantumBilling.BackupTest do
       assert Settings.get_organization().tax_regime == "vat"
     end
 
+    test "keeps security logs for at least a year when the backup kept them for less" do
+      data = Jason.decode!(Backup.export_json())
+
+      for {in_backup, restored} <- [{90, 365}, {nil, 365}, {730, 730}] do
+        data = Map.put(data, "organization", %{"audit_retention_days" => in_backup})
+
+        assert {:ok, _counts} = Backup.restore_json(Jason.encode!(data))
+        assert Settings.get_organization().audit_retention_days == restored
+      end
+    end
+
     test "brings back compliance tasks, without saying who made them" do
       user = QuantumBilling.AccountsFixtures.user_fixture()
 

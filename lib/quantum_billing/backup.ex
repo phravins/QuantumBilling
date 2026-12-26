@@ -65,6 +65,10 @@ defmodule QuantumBilling.Backup do
     "credit_notes" => ~w(subtotal tax_total grand_total)
   }
 
+  # Security logs are kept for at least a year (DPDP Rules 2025, Rule 6). A backup
+  # from before that minimum may carry the old 90-day default.
+  @min_audit_retention_days 365
+
   # Credentials are excluded, and so are sign-in rules: they belong to the installation.
   @organization_fields ~w(company_name trade_name address city pincode phone email gstin pan
                           state currency financial_year timezone date_format invoice_prefix
@@ -933,7 +937,7 @@ defmodule QuantumBilling.Backup do
       end
 
     organization
-    |> Ecto.Changeset.change(changes)
+    |> Ecto.Changeset.change(raise_audit_retention(changes))
     |> Repo.insert_or_update()
     |> case do
       {:ok, _organization} ->
@@ -946,6 +950,14 @@ defmodule QuantumBilling.Backup do
 
   defp restore_organization!(_other),
     do: Repo.rollback("Settings in the backup are not an object.")
+
+  # Settings → Security does not accept less than a year, so a shorter period
+  # restored as is would stop that form from saving.
+  defp raise_audit_retention(%{audit_retention_days: days} = changes)
+       when is_nil(days) or days < @min_audit_retention_days,
+       do: %{changes | audit_retention_days: @min_audit_retention_days}
+
+  defp raise_audit_retention(changes), do: changes
 
   # A backup from before ZATCA Phase 1 has no VAT country on its invoices, so a
   # restored Saudi invoice would lose its QR code. Its VAT invoices take the
