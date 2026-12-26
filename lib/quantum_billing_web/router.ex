@@ -43,11 +43,18 @@ defmodule QuantumBillingWeb.Router do
   # Server-to-server API with a bearer key: no session, CSRF or CORS.
   # Order matters: https, then the key, then the per-key rate limit.
   pipeline :api_v1 do
-    plug :accepts, ["json"]
     plug QuantumBillingWeb.Plugs.ApiResponseHeaders
     plug QuantumBillingWeb.Plugs.ApiRequireHttps
     plug QuantumBillingWeb.Plugs.ApiAuth
     plug QuantumBillingWeb.Plugs.ApiRateLimit
+  end
+
+  pipeline :api_v1_json do
+    plug :accepts, ["json"]
+  end
+
+  pipeline :api_v1_document do
+    plug :accepts, ["pdf", "json"]
   end
 
   # Calendar apps send no cookies: the URL token is the access control, rate limited.
@@ -187,20 +194,20 @@ defmodule QuantumBillingWeb.Router do
       # The step after BusinessController.switch: needs the business it names.
       live "/businesses/ready", BusinessReadyLive, :show
       live "/invoices", InvoicesLive, :index
-      live "/invoices/new", InvoiceNewLive, :new
+      live "/invoices/new", InvoicesLive, :new
       # Before "/invoices/:id", or "new" and "<id>/edit" would both match it.
-      live "/invoices/:id/edit", InvoiceNewLive, :edit
+      live "/invoices/:id/edit", InvoicesLive, :edit
       live "/invoices/:id", InvoiceShowLive, :show
       live "/quotations", QuotationsLive, :index
-      live "/quotations/new", QuotationNewLive, :new
+      live "/quotations/new", QuotationsLive, :new
       # Before "/quotations/:id", as for invoices.
-      live "/quotations/:id/edit", QuotationNewLive, :edit
+      live "/quotations/:id/edit", QuotationsLive, :edit
       live "/quotations/:id", QuotationShowLive, :show
       live "/clients", ClientsLive, :index
-      live "/clients/new", ClientNewLive, :new
+      live "/clients/new", ClientsLive, :new
       live "/clients/import", ClientImportLive, :new
       # Before "/clients/:id", or "new", "import" and "<id>/edit" would all match it.
-      live "/clients/:id/edit", ClientNewLive, :edit
+      live "/clients/:id/edit", ClientsLive, :edit
       live "/clients/:id", ClientShowLive, :show
       live "/e-way-bills", EWayBillsLive, :index
       live "/e-way-bills/new", EWayBillNewLive, :index
@@ -253,9 +260,15 @@ defmodule QuantumBillingWeb.Router do
     get "/calendar/:slug/:token", CalendarFeedController, :show
   end
 
-  # Before "/api" and the catch-all, so every /api/v1 path answers JSON after the key check.
   scope "/api/v1", QuantumBillingWeb.API.V1 do
-    pipe_through :api_v1
+    pipe_through [:api_v1_document, :api_v1]
+
+    get "/credit-notes/:id/pdf", CreditNoteController, :download
+  end
+
+  # Keep the API catch-all after the document download route.
+  scope "/api/v1", QuantumBillingWeb.API.V1 do
+    pipe_through [:api_v1_json, :api_v1]
 
     get "/me", MeController, :show
     get "/invoices", InvoiceController, :index

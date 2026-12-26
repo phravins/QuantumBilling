@@ -75,19 +75,28 @@ defmodule QuantumBillingWeb.API.V1.InvoiceController do
 
   @doc """
   `POST /invoices/:id/payments`: a payment received outside the gateway. The
-  amount must cover the invoice; see `QuantumBilling.Payments.record_payment/4`.
+  amount must cover the invoice balance; see `QuantumBilling.Payments.record_payment/4`.
   """
   def record_payment(conn, %{"id" => id}) do
     Idempotency.run(conn, fn ->
       with {:invoice, %{} = invoice} <- {:invoice, Invoices.get_invoice(id)},
-           {:ok, reference, amount} <- ActionParams.payment(conn.body_params),
-           {:ok, paid} <- Payments.record_payment(invoice, reference, amount, audit_opts(conn)) do
+           {:ok, reference, amount, method} <- ActionParams.payment(conn.body_params),
+           {:ok, paid} <-
+             Payments.record_payment(
+               invoice,
+               reference,
+               amount,
+               Keyword.put(audit_opts(conn), :payment_method, method)
+             ) do
         {200,
          InvoiceJSON.show(%{
            invoice: Invoices.get_invoice(paid.id),
            api_key: conn.assigns.api_key
          })}
       else
+        {:error, :invoice_not_found} ->
+          not_found_body()
+
         {:invoice, nil} ->
           not_found_body()
 
@@ -103,7 +112,7 @@ defmodule QuantumBillingWeb.API.V1.InvoiceController do
         {:error, :partial_payment} ->
           validation_failed(%{
             "amount" => [
-              "must cover the invoice's grand total; partial payments are not supported"
+              "must cover the invoice balance after credit and debit notes"
             ]
           })
 
@@ -162,8 +171,8 @@ defmodule QuantumBillingWeb.API.V1.InvoiceController do
   `POST /invoices/:id/e-invoice`: queues registration with the IRP. Answers
   202 while queued; the result arrives as `invoice.e_invoice_generated` or
   `invoice.e_invoice_failed`, or by fetching the invoice. A VAT invoice or
-  business gets 409 `gst_only`, and an invoice without a client GSTIN (a
-  domestic B2C supply, or an export) gets 409 `einvoice_not_applicable`.
+  business gets 409 `gst_only`, and a domestic B2C supply (no client GSTIN,
+  and not an export) gets 409 `einvoice_not_applicable`.
   """
   def register_e_invoice(conn, %{"id" => id}) do
     Idempotency.run(conn, fn ->

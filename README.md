@@ -17,11 +17,28 @@
     <a href="https://osworks.in"><b>OSWORKS</b></a>
 </p>
 
+<p align="center">
+  <a href="https://peerlist.io/phravin/project/quantumbilling" target="_blank" rel="noreferrer">
+    <img
+      src="https://peerlist.io/api/v1/projects/embed/PRJHKKDBR98RMMRJDCLOLRA9L7RMGK?showUpvote=false&theme=light"
+      alt="QuantumBilling on Peerlist"
+      height="72"
+    />
+  </a>
+  <a href="https://www.saashub.com/quantumbilling-online?utm_source=badge&utm_campaign=badge&utm_content=quantumbilling-online&badge_variant=color&badge_kind=approved" target="_blank" rel="noreferrer">
+    <img
+      src="https://cdn-b.saashub.com/img/badges/approved-color.png?v=1"
+      alt="QuantumBilling.online badge on SaaSHub"
+      width="150"
+    />
+  </a>
+</p>
+
 <p>
     <a href="docs/assets/screenshots/dashboard.png">
       <img
         src="docs/assets/screenshots/dashboard.png"
-        alt="QuantumBilling dashboard: invoices issued, tax liability, receivables, GST by month, invoices by status, top clients and the compliance calendar"
+        alt="QuantumBilling dashboard: invoices issued, tax liability, receivables, GST by month, invoices by status, the tax summary, top clients and the compliance calendar"
         width="100%"
       />
     </a>
@@ -31,7 +48,7 @@ Meet QuantumBilling, a free, open-source way to send GST-correct invoices, regis
 
 Small and medium businesses in India use it to stay on top of their invoices and tax paperwork, and accountants who look after several businesses can run them all from one installation. It is built with Elixir and Phoenix LiveView.
 
-> QuantumBilling is part of **Winter of Code Social 2026** and is a community driven project under [OSWORKS](https://osworks.in). Your suggestions, ideas and bug reports help us a lot. Join the conversation on [Discord](https://discord.gg/MSTNyRSPYW) or open a [GitHub issue](https://github.com/phravins/QuantumBilling/issues).
+> QuantumBilling is a community-driven project under [OSWORKS](https://osworks.in). Your suggestions, ideas and bug reports help us a lot: open a [GitHub issue](https://github.com/phravins/QuantumBilling/issues) to share them.
 
 ## Installation
 
@@ -163,10 +180,10 @@ flowchart LR
 
 ## Demo
 
-A one-minute tour: GST invoices, e-way bills, HSN search, GST deadlines and the dashboard.
+A short tour: the dashboard, GST invoices, the invoice designer, e-way bills, HSN search, GST deadlines, clients and recurring billing.
 
 <p>
-  <img src="docs/assets/Video/QuantumBilling_Promo_720x405.gif" alt="QuantumBilling in one minute: GST invoices, e-way bills, HSN search, GST deadlines and the dashboard" width="100%">
+  <img src="docs/assets/Video/QuantumBilling_Tour_1280x720.gif" alt="QuantumBilling tour: the dashboard, the invoice list and its side-panel editor, a GST invoice with its IRN and e-way bill, the invoice designer, e-way bills, HSN search, GST deadlines, clients, recurring billing and the dark theme" width="100%">
 </p>
 
 ## Screenshots
@@ -175,7 +192,16 @@ A one-minute tour: GST invoices, e-way bills, HSN search, GST deadlines and the 
     <a href="docs/assets/screenshots/invoices.png">
       <img
         src="docs/assets/screenshots/invoices.png"
-        alt="Invoices: every invoice with its client, dates, total and status, plus search, a status filter and CSV export"
+        alt="Invoices: every invoice with its client, dates, total and status, with search, a status filter, an Options menu and an Add New row"
+        width="100%"
+      />
+    </a>
+  </p>
+  <p>
+    <a href="docs/assets/screenshots/invoice-editor.png">
+      <img
+        src="docs/assets/screenshots/invoice-editor.png"
+        alt="Invoice editor in a side panel beside the list: invoice type, design, number, dates, place of supply, payment terms and the client"
         width="100%"
       />
     </a>
@@ -184,7 +210,7 @@ A one-minute tour: GST invoices, e-way bills, HSN search, GST deadlines and the 
     <a href="docs/assets/screenshots/invoice.png">
       <img
         src="docs/assets/screenshots/invoice.png"
-        alt="Invoice: a paid GST tax invoice whose banner marks its IRN as a demo, not registered with the IRP"
+        alt="Invoice: a GST tax invoice whose banners mark its IRN and e-way bill as demos, not filed with the government"
         width="100%"
       />
     </a>
@@ -193,7 +219,7 @@ A one-minute tour: GST invoices, e-way bills, HSN search, GST deadlines and the 
     <a href="docs/assets/screenshots/designer.png">
       <img
         src="docs/assets/screenshots/designer.png"
-        alt="Invoice designer: type, spacing, page size, layout blocks, logo, frame, watermark and letterhead, with a live preview"
+        alt="Invoice designer: fonts, spacing, labels, table and page settings, blocks to add, logo, frame, watermark and letterhead, with a live preview"
         width="100%"
       />
     </a>
@@ -211,7 +237,7 @@ A one-minute tour: GST invoices, e-way bills, HSN search, GST deadlines and the 
     <a href="docs/assets/screenshots/clients.png">
       <img
         src="docs/assets/screenshots/clients.png"
-        alt="Clients: GSTIN, contact details and the outstanding amount for each client"
+        alt="Clients: GSTIN, email, phone, city and state, and the amount outstanding for each client"
         width="100%"
       />
     </a>
@@ -220,7 +246,7 @@ A one-minute tour: GST invoices, e-way bills, HSN search, GST deadlines and the 
     <a href="docs/assets/screenshots/recurring.png">
       <img
         src="docs/assets/screenshots/recurring.png"
-        alt="Recurring billing: monthly, quarterly and annual profiles with frequency, next run date and status"
+        alt="Recurring billing: monthly, quarterly and annual profiles with frequency, next run date, auto-email and status"
         width="100%"
       />
     </a>
@@ -266,9 +292,21 @@ The [Business guide](docs/Business.md#18-current-implementation-limits) lists ev
 
 ## Community
 
-Join the QuantumBilling community in the QuantumBilling post in **#find-a-project** on the [Code Social Discord](https://discord.gg/MSTNyRSPYW), and use [GitHub issues](https://github.com/phravins/QuantumBilling/issues) for bug reports and feature requests. We follow a [Code of Conduct](CODE_OF_CONDUCT.md) in all our community channels.
+Use [GitHub issues](https://github.com/phravins/QuantumBilling/issues) for bug reports and feature requests. We follow a [Code of Conduct](CODE_OF_CONDUCT.md) in all our community spaces.
 
 Feel free to ask questions, report bugs, share ideas or request features. We'd love to hear from you!
+
+QuantumBilling is live on Peerlist Launchpad. Have a look, and upvote it if you find it useful.
+
+<p align="center">
+  <a href="https://peerlist.io/phravin/project/quantumbilling" target="_blank" rel="noreferrer">
+    <img
+      src="docs/assets/peerlist-launchpad.png"
+      alt="QuantumBilling, open-source GST billing for Indian businesses, live on Peerlist Launchpad"
+      width="600"
+    />
+  </a>
+</p>
 
 ## Security
 
@@ -276,14 +314,14 @@ If you discover a security vulnerability in QuantumBilling, please report it res
 
 ## Contributing
 
-QuantumBilling is part of **Winter of Code Social 2026**, and first-time contributors are welcome. There are many ways you can contribute:
+First-time contributors are welcome. There are many ways you can contribute:
 
 - Pick a [beginner issue (`level 1`)](https://github.com/phravins/QuantumBilling/issues?q=is%3Aissue+is%3Aopen+label%3A%22level+1%22) or any [open issue](https://github.com/phravins/QuantumBilling/issues). Comment on it to ask for it, and start once it's assigned to you.
 - Report [bugs](https://github.com/phravins/QuantumBilling/issues) or suggest features.
 - Review the [documentation](docs/README.md) and tell us where it is wrong or incomplete.
 - If you change the UI, check it against the [accessibility checklist](ACCESSIBILITY.md#contributor-checklist).
 
-Please read [CONTRIBUTING.md](CONTRIBUTING.md), especially the [Winter of Code Social section](CONTRIBUTING.md#winter-of-code-social-2026) and the [AI policy](CONTRIBUTING.md#ai-policy), before you open a pull request. Run these first:
+Please read [CONTRIBUTING.md](CONTRIBUTING.md), especially the [AI policy](CONTRIBUTING.md#ai-policy), before you open a pull request. Run these first:
 
 ```bash
 mix test
@@ -296,12 +334,12 @@ mix precommit   # warnings as errors, drop unused locked deps, format, then the 
 <p>
   <a href="https://github.com/phravins" title="phravins"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/164343676&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="phravins"></a>
   <a href="https://github.com/WiseShrestha" title="WiseShrestha"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/84148379&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="WiseShrestha"></a>
-  <a href="https://github.com/riteshbonthalakoti" title="riteshbonthalakoti"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/199930184&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="riteshbonthalakoti"></a>
+  <a href="https://github.com/Trunal2005" title="Trunal2005"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/183263614&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="Trunal2005"></a>
   <a href="https://github.com/priyanshiy1312-ui" title="priyanshiy1312-ui"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/285353667&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="priyanshiy1312-ui"></a>
   <a href="https://github.com/Nandaninaulaa" title="Nandaninaulaa"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/159722679&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="Nandaninaulaa"></a>
-  <a href="https://github.com/Trunal2005" title="Trunal2005"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/183263614&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="Trunal2005"></a>
   <a href="https://github.com/bhav-17" title="bhav-17"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/81704124&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="bhav-17"></a>
   <a href="https://github.com/jerittajancy08-eng" title="jerittajancy08-eng"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/228553216&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="jerittajancy08-eng"></a>
+  <a href="https://github.com/CoderSoham345" title="CoderSoham345"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/184341131&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="CoderSoham345"></a>
   <a href="https://github.com/agenticsymphony-tech" title="agenticsymphony-tech"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/326739730&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="agenticsymphony-tech"></a>
 </p>
 <!-- contributors:end -->

@@ -91,7 +91,7 @@ validation errors. Error responses never repeat the values you sent.
 | 409 | `idempotency_in_progress` | The first request with this key has not finished |
 | 409 | `already_paid`, `cancelled`, `already_cancelled`, `paid`, `credited`, `irn_registered`, `live_e_way_bill` | The action conflicts with the invoice's state; see the action below |
 | 409 | `gst_only` | An India GST feature (IRP e-invoice) asked of a VAT business or a VAT invoice |
-| 409 | `einvoice_not_applicable` | An IRP e-invoice asked of an invoice without a client GSTIN: a domestic B2C supply, which needs none, or an export, which is not supported yet |
+| 409 | `einvoice_not_applicable` | An IRP e-invoice asked of a domestic B2C supply (no client GSTIN, and not an export), which needs none |
 | 422 | `validation_failed` | The body was rejected; see `fields` |
 | 422 | `idempotency_mismatch` | The key was already used for a different request |
 | 429 | `rate_limited` | Too many requests; wait `retry-after` seconds |
@@ -169,7 +169,7 @@ the business later switches. Write bodies follow the business's current regime:
 **Reverse charge under GST** (CGST Act section 9(3), IGST Act section 5(3)):
 the recipient pays the tax to the government, so the invoice charges none.
 `amounts.cgst`, `sgst`, `igst` and `cess` are 0 and `grand_total` is the
-taxable value plus round-off, which is what a payment link asks for. The tax
+taxable value plus round-off. Payment links apply any notes to that total. The tax
 the recipient pays is in `amounts.rc_cgst`, `rc_sgst`, `rc_igst` and `rc_cess`;
 the document prints it with the Rule 46(p) note "Tax payable on reverse charge
 basis: Yes", and GSTR-1 and the e-invoice report it with the reverse-charge
@@ -358,10 +358,14 @@ Records a payment received outside the payment gateway — a bank transfer your
 accounting system has matched, for example. Needs `invoices:payments`.
 
 ```json
-{"reference": "NEFT-HDFC-0042", "amount": 1180000}
+{"reference": "NEFT-HDFC-0042", "amount": 1180000, "method": "bank_transfer"}
 ```
 
-`amount` is minor units of the invoice's currency and must cover the invoice's `grand_total`; partial payments
+`method` is optional and defaults to `other`. Accepted values are
+`bank_transfer`, `upi`, `cash`, `cheque`, `tds`, and `other`. `razorpay` is
+refused (422): Razorpay payments are recorded from the gateway's webhook.
+
+`amount` is minor units of the invoice's currency and must cover the invoice balance after credit and debit notes; partial payments
 are refused (422) rather than recorded as paid in full. The invoice becomes
 **Paid**, the customer gets a receipt, and `invoice.paid` is sent to webhooks,
 exactly as for a gateway payment. 409 `already_paid`, `cancelled` or `credited`
@@ -378,7 +382,8 @@ cancelling here would not be the whole story:
 
 - `paid` — raise a credit note instead;
 - `credited` — its credit notes already reverse it;
-- `irn_registered` — a live IRN must be cancelled on the IRP first;
+- `irn_registered` — a live IRN must be cancelled on the IRP first, which
+  the invoice page does within 24 hours of registration;
 - `live_e_way_bill` — cancel the e-way bill first;
 - `already_cancelled`.
 
@@ -390,9 +395,11 @@ Queues registration with the IRP; the body is `{}`. Answers **202**
 `{"data": {"status": "queued", …}}`, or 200 `already_registered`. Refused with
 409 `cancelled` for a cancelled invoice and `paid` for a paid one: registering
 would overwrite that status, and 409 `gst_only` when the business charges VAT
-or the invoice was raised under VAT. An invoice without a client GSTIN is
-refused with 409 `einvoice_not_applicable`: a domestic B2C supply needs no IRN,
-and export e-invoicing is not supported yet. The outcome
+or the invoice was raised under VAT. A domestic B2C supply needs no IRN and is
+refused with 409 `einvoice_not_applicable`. An export (`export_type`
+`EXPORT_WITH_PAY` or `EXPORT_WITHOUT_PAY`, or the "Export Invoice" type, to a
+client with no GSTIN) is registered as EXPWP or EXPWOP, in rupees at the
+invoice's exchange rate. The outcome
 arrives as `invoice.e_invoice_generated` / `invoice.e_invoice_failed`, or by
 fetching the invoice: `e_invoice.irn` is set, and `e_invoice.mode` says `live`
 or `demo` (made by the sandbox, never filed with the government). Needs
@@ -426,6 +433,18 @@ existed keep their older, longer numbers. `date` (`YYYY-MM-DD`) is the day the n
 in the business's timezone; GSTR-1 reports the note in that date's month. A
 request is refused with `422` if the business's series would produce a number
 over 16 characters.
+
+### `GET /api/v1/credit-notes/:id/pdf`
+
+Download a credit or debit note with `credit_notes:read` and
+`Accept: application/pdf`. The PDF shows the note's date, status, reason,
+amounts, GST or VAT breakdown, reverse-charge details when applicable, and
+the original invoice reference. It includes the supplier's name, billing address
+and tax number and the recipient's billing name and tax number. The recipient's
+billing address is included only when the key also has `clients:read`. Email and
+phone are omitted. Missing notes and notes on invoices in the Bin return
+`404 not_found`. If the renderer cannot generate the PDF, the response is JSON
+with `503 pdf_unavailable`.
 
 ### `GET /api/v1/quotations` · `GET /api/v1/quotations/:id`
 

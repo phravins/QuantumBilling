@@ -26,19 +26,21 @@ defmodule QuantumBilling.Backup do
   alias QuantumBilling.Invoices.Invoice
   alias QuantumBilling.Invoices.InvoiceItem
   alias QuantumBilling.Money.Paise
+  alias QuantumBilling.Payments.InvoicePayment
   alias QuantumBilling.Quotations.Quotation
   alias QuantumBilling.Quotations.QuotationItem
   alias QuantumBilling.Recurring.RecurringProfile
   alias QuantumBilling.Repo
+  alias QuantumBilling.Settings.DocumentCounter
   alias QuantumBilling.Settings.Organization
   alias QuantumBilling.TaxRates.TaxRate
   alias QuantumBilling.Templates.InvoiceTemplate
   alias QuantumBilling.Uploads
 
-  @version "3.4"
+  @version "3.5"
 
   # Older files are still restored; upgrade/1 brings them to the current shape.
-  @readable_versions ["2.0", "2.1", "3.0", "3.1", "3.2", "3.3", @version]
+  @readable_versions ["2.0", "2.1", "3.0", "3.1", "3.2", "3.3", "3.4", @version]
 
   # Before 3.2 every record was GST; these are the VAT columns' values for it.
   @gst_defaults %{
@@ -86,7 +88,7 @@ defmodule QuantumBilling.Backup do
                     payment_terms_days opening_balance notes status outstanding deleted_at
                     custom_fields tax_number country)a
 
-  @invoice_fields ~w(id invoice_number invoice_type invoice_date due_date payment_terms
+  @invoice_fields ~w(id invoice_number numbering_period invoice_type invoice_date due_date payment_terms
                      place_of_supply client_id client_name client_gstin client_pan
                      client_billing_address client_email client_state client_city client_pincode
                      company_name company_address company_gstin company_state remarks terms
@@ -94,7 +96,8 @@ defmodule QuantumBilling.Backup do
                      cess_amount round_off grand_total status irn ack_number ack_date
                      signed_qr_code signed_invoice irn_mode currency
                      exchange_rate export_type lut_number razorpay_payment_link_id
-                     razorpay_payment_url razorpay_payment_id public_token template_id
+                     razorpay_payment_url razorpay_payment_id razorpay_payment_link_amount settled_amount
+                     public_token template_id
                      layout_xml deleted_at custom_fields tax_regime vat_amount tax_breakdown
                      company_tax_number client_tax_number reverse_charge prices_include_tax
                      round_to_whole_units quotation_id
@@ -104,7 +107,7 @@ defmodule QuantumBilling.Backup do
 
   # deleted_at and public_token travel too: binned quotations stay in the Bin,
   # and a client's emailed link keeps working after a restore.
-  @quotation_fields ~w(id number quotation_date valid_until status revision accepted_revision
+  @quotation_fields ~w(id number numbering_period quotation_date valid_until status revision accepted_revision
                        accepted_total accepted_at place_of_supply currency
                        client_id client_name client_gstin client_pan client_billing_address
                        client_email client_state client_city client_pincode client_tax_number
@@ -145,8 +148,8 @@ defmodule QuantumBilling.Backup do
   @reverse_charge_fields ~w(rc_cgst_amount rc_sgst_amount rc_igst_amount rc_cess_amount
                             rc_tax_amount)a
 
-  @credit_note_fields ~w(id note_number note_type invoice_id client_id reason subtotal tax_total
-                         grand_total status custom_fields tax_regime tax_breakdown note_date rc_tax_amount)a
+  @credit_note_fields ~w(id note_number numbering_period note_type invoice_id client_id reason subtotal tax_total
+                         grand_total status custom_fields tax_regime tax_breakdown note_date rc_tax_amount tax_snapshot)a
 
   @tax_rate_fields ~w(id name category rate_bp exemption_reason is_default position archived_at
                       inserted_at)a
@@ -169,8 +172,12 @@ defmodule QuantumBilling.Backup do
   # Returns marked filed. No author, for the same reason as tasks.
   @compliance_filing_fields ~w(id type period_key filed_on arn note inserted_at)a
 
+  @invoice_payment_fields ~w(id invoice_id amount currency paid_on method reference
+                             provider_payment_id note actor_id inferred inserted_at)a
+
   # Parents before children, so foreign keys resolve on restore.
   @sections [
+    {:document_counters, DocumentCounter, ~w(id series period_key next_number)a},
     {:field_definitions, FieldDefinition, @field_definition_fields},
     {:tax_rates, TaxRate, @tax_rate_fields},
     {:clients, Client, @client_fields},
@@ -180,6 +187,7 @@ defmodule QuantumBilling.Backup do
     {:quotation_items, QuotationItem, @quotation_item_fields},
     {:invoices, Invoice, @invoice_fields},
     {:invoice_items, InvoiceItem, @item_fields},
+    {:invoice_payments, InvoicePayment, @invoice_payment_fields},
     {:e_way_bills, EWayBill, @e_way_bill_fields},
     {:e_way_bill_part_b_updates, PartBUpdate, @part_b_fields},
     {:e_way_bill_extensions, EWayBillExtension, @extension_fields},
@@ -271,15 +279,16 @@ defmodule QuantumBilling.Backup do
   Replaces the business data with `json_string` in one transaction: `{:ok, counts}` or `{:error, message}`.
   """
   def restore_json(json_string) when is_binary(json_string) do
-    with {:ok, data} <- decode(json_string),
-         :ok <- check_version(data) do
-      data =
-        data |> upgrade() |> keep_valid_assets() |> keep_valid_definitions() |> adopt_uploads()
+    with {:ok, data, _plan} <- prepare_restore(json_string) do
+      # Uploaded assets are never copied by the preview. Keep the existing
+      # adoption policy for the real restore only.
+      data = adopt_uploads(data)
 
       # No timeout: a large restore is one long transaction.
       Repo.transaction(
         fn ->
           # Children first.
+          Repo.delete_all(DocumentCounter)
           Repo.delete_all(AuditLog)
           Repo.delete_all(ComplianceTask)
           Repo.delete_all(ComplianceFiling)
@@ -303,19 +312,27 @@ defmodule QuantumBilling.Backup do
               {key, insert_all!(schema, data[Atom.to_string(key)], fields)}
             end)
 
+          counts =
+            if Map.has_key?(data, "invoice_payments") do
+              counts
+            else
+              %{counts | invoice_payments: InvoicePayment.backfill_from_paid_invoices()}
+            end
+
           restore_organization!(data["organization"])
           fill_vat_country!()
           fill_payee_snapshot!()
 
           # Rows keep their ids, so move every sequence past them.
           Enum.each(
-            ~w(field_definitions tax_rates clients quotations quotation_items invoices invoice_items e_way_bills e_way_bill_part_b_updates e_way_bill_extensions
+            ~w(document_counters field_definitions tax_rates clients quotations quotation_items invoices invoice_items invoice_payments e_way_bills e_way_bill_part_b_updates e_way_bill_extensions
                invoice_templates design_assets recurring_profiles credit_notes compliance_tasks
                compliance_filings audit_logs),
             &resync_sequence/1
           )
 
-          counts
+          rebuilt = DocumentCounter.restore_missing(data)
+          Map.update!(counts, :document_counters, &(&1 + rebuilt))
         end,
         timeout: :infinity
       )
@@ -332,10 +349,154 @@ defmodule QuantumBilling.Backup do
         {:error, reason} ->
           {:error, reason}
       end
+    else
+      {:error, {:invalid_backup, diagnostics}} -> {:error, Enum.join(diagnostics, "; ")}
+      other -> other
     end
   end
 
   def restore_json(_not_a_string), do: {:error, "No backup file was provided."}
+
+  @doc "Read-only preview of the exact backup bytes. Returns counts and bounded diagnostics."
+  def preview_json(json_string) when is_binary(json_string) do
+    with {:ok, _data, plan} <- prepare_restore(json_string) do
+      {:ok, plan}
+    end
+  end
+
+  def preview_json(_), do: {:error, "No backup file was provided."}
+
+  @doc "Apply only the backup bytes confirmed by their SHA-256 digest."
+  def restore_confirmed_json(json_string, digest)
+      when is_binary(json_string) and is_binary(digest) do
+    if digest == backup_digest(json_string) do
+      restore_json(json_string)
+    else
+      {:error, "The selected backup changed since preview. Preview it again."}
+    end
+  end
+
+  def restore_confirmed_json(_, _), do: {:error, "Preview a backup before restoring."}
+
+  defp backup_digest(bytes), do: :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
+
+  defp prepare_restore(json_string) do
+    with {:ok, raw} <- decode(json_string),
+         :ok <- check_version(raw) do
+      data = raw |> upgrade() |> keep_valid_assets() |> keep_valid_definitions()
+      diagnostics = validate_restore_rows(data)
+
+      if diagnostics == [] do
+        incoming =
+          Map.new(@sections, fn {key, _, _} ->
+            {key, length(rows(data, Atom.to_string(key)))}
+          end)
+
+        replaced =
+          Map.new(@sections, fn {key, schema, _} ->
+            {key, Repo.aggregate(schema, :count, :id)}
+          end)
+
+        {:ok, data,
+         %{
+           digest: backup_digest(json_string),
+           source_version: raw["version"],
+           incoming: incoming,
+           replaced: replaced,
+           installation_local: ["users", "sessions", "credentials"],
+           diagnostics: Enum.take(asset_diagnostics(data), 50)
+         }}
+      else
+        {:error, {:invalid_backup, diagnostics}}
+      end
+    end
+  end
+
+  # The checks use the same schema types as cast_row/3. Diagnostics are bounded
+  # so a malformed 50 MB upload cannot flood the owner screen.
+  defp validate_restore_rows(data) do
+    @sections
+    |> Enum.flat_map(fn {key, schema, fields} ->
+      name = Atom.to_string(key)
+
+      case data[name] do
+        nil ->
+          []
+
+        entries when is_list(entries) ->
+          duplicates = entries |> Enum.filter(&is_map/1) |> Enum.map(& &1["id"])
+          repeated = duplicates -- Enum.uniq(duplicates)
+
+          duplicate_errors =
+            Enum.map(Enum.uniq(repeated), &"#{name}.id: duplicate #{inspect(&1)}")
+
+          field_errors =
+            entries
+            |> Enum.with_index(1)
+            |> Enum.flat_map(fn
+              {entry, index} when is_map(entry) ->
+                Enum.flat_map(fields, fn field ->
+                  value = entry[Atom.to_string(field)]
+
+                  if valid_restore_field?(schema, field, value),
+                    do: [],
+                    else: ["#{name}[#{index}].#{field}: invalid type"]
+                end)
+
+              {_entry, index} ->
+                ["#{name}[#{index}]: expected an object"]
+            end)
+
+          duplicate_errors ++ field_errors
+
+        _ ->
+          ["#{name}: expected a list of rows"]
+      end
+    end)
+    |> Kernel.++(reference_diagnostics(data))
+    |> Enum.take(50)
+  end
+
+  defp valid_restore_field?(_schema, _field, nil), do: true
+
+  defp valid_restore_field?(CreditNote, :tax_snapshot, %{"reverse_charge" => flag} = snapshot)
+       when is_boolean(flag) do
+    Enum.all?(~w(cgst sgst igst cess), fn key ->
+      amount = snapshot[key]
+      is_nil(amount) or (is_integer(amount) and amount >= 0)
+    end)
+  end
+
+  defp valid_restore_field?(CreditNote, :tax_snapshot, _value), do: false
+
+  defp valid_restore_field?(schema, field, value),
+    do: match?({:ok, _}, Ecto.Type.cast(stored_type(schema, field), value))
+
+  # Check references that the restore will replace, using the same section IDs.
+  defp reference_diagnostics(data) do
+    parents = [
+      {"invoices", "client_id", "clients"},
+      {"invoice_items", "invoice_id", "invoices"},
+      {"invoice_payments", "invoice_id", "invoices"},
+      {"quotations", "client_id", "clients"},
+      {"quotation_items", "quotation_id", "quotations"},
+      {"credit_notes", "invoice_id", "invoices"}
+    ]
+
+    for {section, field, parent} <- parents,
+        {entry, index} <- Enum.with_index(rows(data, section), 1),
+        is_map(entry),
+        id = entry[field],
+        not is_nil(id),
+        not Enum.any?(rows(data, parent), &(is_map(&1) and &1["id"] == id)),
+        do: "#{section}[#{index}].#{field}: missing #{parent} id #{inspect(id)}"
+  end
+
+  defp asset_diagnostics(data) do
+    for path <- data |> business_uploads() |> Enum.uniq(),
+        :error == Uploads.locate(String.trim_leading(path, "/uploads/")),
+        do: "asset #{path}: unavailable on this server"
+  end
 
   # Only well-formed asset rows are restored; others are dropped.
   defp keep_valid_assets(%{"design_assets" => rows} = data) when is_list(rows) do
@@ -538,8 +699,12 @@ defmodule QuantumBilling.Backup do
       rows when is_list(rows) -> Enum.map(rows, &upgrade_bill_validity/1)
       other -> other
     end)
-    |> Map.put("version", @version)
+    |> Map.put("version", "3.4")
+    |> upgrade()
   end
+
+  # Older backups use the organization-wide numbering fields.
+  defp upgrade(%{"version" => "3.4"} = data), do: Map.put(data, "version", @version)
 
   defp upgrade(data), do: data
 

@@ -327,6 +327,40 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
       assert organization.debit_note_next_number == 3
     end
 
+    test "the invoice panel warns while a series never restarts", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/invoice")
+
+      assert has_element?(view, "#settings-number-no-reset")
+
+      yearly = %{
+        "invoice_prefix" => "INV/{FY}/",
+        "credit_note_prefix" => "CN/{FY}/",
+        "debit_note_prefix" => "DN/{FY}/",
+        "quotation_prefix" => "QT/{FY}/"
+      }
+
+      view |> form("#settings-form", %{"organization" => yearly}) |> render_change()
+      refute has_element?(view, "#settings-number-no-reset")
+
+      view
+      |> form("#settings-form", %{"organization" => %{yearly | "debit_note_prefix" => "DN"}})
+      |> render_change()
+
+      assert view |> element("#settings-number-no-reset") |> render() =~ "Debit note numbers"
+    end
+
+    test "the invoice panel refuses a prefix that starts with the month", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/invoice")
+
+      html =
+        view
+        |> form("#settings-form", %{"organization" => %{"invoice_prefix" => "{MM}/INV/"}})
+        |> render_submit()
+
+      assert html =~ "start with {MM}"
+      assert Settings.get_organization().invoice_prefix == "INV"
+    end
+
     test "the invoice panel refuses numbers longer than GST allows", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/settings/invoice")
 
@@ -666,20 +700,6 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
     end
   end
 
-  defp tools_id(template), do: "text-tools-#{template.id}"
-
-  defp page_of(template) do
-    template.id |> Templates.get_template() |> Templates.document_of() |> Map.fetch!(:page)
-  end
-
-  # The toolbar is folded away until its card is opened, so every test that
-  # drives a control has to open that card first.
-  defp open_tools(view, template) do
-    view
-    |> element(~s(button[phx-click=toggle_text_tools][phx-value-id="#{template.id}"]))
-    |> render_click()
-  end
-
   describe "customization" do
     test "seeds a default design and lists it", %{conn: conn} do
       {:ok, _view, html} = live(conn, ~p"/settings/customization")
@@ -690,151 +710,15 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
       assert Templates.default_template().name == "Classic"
     end
 
-    # Each design's toolbar writes that design's stored layout.
-    test "each design has its own text tools", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/settings/customization")
-      first = Templates.default_template()
-      {:ok, second} = Templates.duplicate_template(first)
-
-      assert has_element?(
-               view,
-               ~s(button[phx-click=toggle_text_tools][phx-value-id="#{first.id}"])
-             )
-
-      assert has_element?(
-               view,
-               ~s(button[phx-click=toggle_text_tools][phx-value-id="#{second.id}"])
-             )
-
-      open_tools(view, second)
-
-      assert has_element?(view, ~s(##{tools_id(second)}[phx-change="update_page"]))
-      refute has_element?(view, "##{tools_id(first)}")
-    end
-
-    test "the text tools save typography onto the design they sit in", %{conn: conn} do
+    # Typography lives in the design editor; the cards only preview and act.
+    test "the design cards carry no text tools", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/settings/customization")
       template = Templates.default_template()
-      open_tools(view, template)
 
-      view
-      |> element("##{tools_id(template)}")
-      |> render_change(%{
-        "template_id" => to_string(template.id),
-        "page" => %{
-          "font" => "serif",
-          "base-font" => "13",
-          "line-height" => "relaxed",
-          "heading-weight" => "bold",
-          "label-case" => "normal",
-          "text-color" => "#1d4ed8",
-          "margin" => "18mm"
-        }
-      })
-
-      page = Templates.default_template() |> Templates.document_of() |> Map.fetch!(:page)
-
-      assert page.font == "serif"
-      assert page.base_font == 13
-      assert page.line_height == "relaxed"
-      assert page.heading_weight == "bold"
-      assert page.label_case == "normal"
-      assert page.text_color == "#1d4ed8"
-      assert page.margin == "18mm"
-    end
-
-    # Each advanced setting must survive the XML round trip.
-    test "the advanced controls save too", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/settings/customization")
-      template = Templates.default_template()
-      open_tools(view, template)
-
-      view
-      |> element("##{tools_id(template)}")
-      |> render_change(%{
-        "template_id" => to_string(template.id),
-        "page" => %{
-          "heading-font" => "serif",
-          "heading-scale" => "large",
-          "heading-color" => "accent",
-          "letter-spacing" => "wide",
-          "paragraph-spacing" => "relaxed",
-          "table-density" => "compact",
-          "numerals" => "tabular",
-          "label-color" => "#0f766e",
-          "muted-color" => "#334155",
-          "size" => "Letter"
-        }
-      })
-
-      page = Templates.default_template() |> Templates.document_of() |> Map.fetch!(:page)
-
-      assert page.heading_font == "serif"
-      assert page.heading_scale == "large"
-      assert page.heading_color == "accent"
-      assert page.letter_spacing == "wide"
-      assert page.paragraph_spacing == "relaxed"
-      assert page.table_density == "compact"
-      assert page.numerals == "tabular"
-      assert page.label_color == "#0f766e"
-      assert page.muted_color == "#334155"
-      assert page.size == "Letter"
-    end
-
-    # One card's toolbar must not reach into another card's design.
-    test "a design's tools leave the other designs alone", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/settings/customization")
-      first = Templates.default_template()
-      {:ok, second} = Templates.duplicate_template(first)
-      open_tools(view, second)
-
-      view
-      |> element("##{tools_id(second)}")
-      |> render_change(%{"template_id" => to_string(second.id), "page" => %{"font" => "mono"}})
-
-      assert page_of(second).font == "mono"
-      assert page_of(first).font == "sans"
-    end
-
-    # Colours are interpolated into the stylesheet, so invalid ones are refused.
-    test "the text tools refuse a colour that is not one", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/settings/customization")
-      template = Templates.default_template()
-      open_tools(view, template)
-
-      view
-      |> element("##{tools_id(template)}")
-      |> render_change(%{
-        "template_id" => to_string(template.id),
-        "page" => %{
-          "text-color" => "red; } body { display: none",
-          "label-color" => "url(javascript:alert(1))"
-        }
-      })
-
-      page = page_of(template)
-      assert page.text_color == "#18181b"
-      assert page.label_color == "#71717a"
-    end
-
-    test "clearing formatting puts the typography back", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/settings/customization")
-      template = Templates.default_template()
-      open_tools(view, template)
-
-      view
-      |> element("##{tools_id(template)}")
-      |> render_change(%{
-        "template_id" => to_string(template.id),
-        "page" => %{"font" => "mono", "heading-weight" => "bold", "numerals" => "tabular"}
-      })
-
-      render_click(view, "reset_text", %{"id" => to_string(template.id)})
-
-      page = page_of(template)
-      assert page.font == "sans"
-      assert page.heading_weight == "semibold"
-      assert page.numerals == "proportional"
+      assert has_element?(view, ~s(a[href="/invoice-templates/#{template.id}"]))
+      refute has_element?(view, "button[phx-click=toggle_text_tools]")
+      refute has_element?(view, ~s(form[phx-change="update_page"]))
+      refute has_element?(view, "#text-tools-#{template.id}")
     end
 
     test "duplicating adds a copy that is not the default", %{conn: conn} do
@@ -1011,6 +895,94 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
 
       # And it reaches the document, not just the database.
       assert has_element?(view, "#company-logo[src^='data:image/png']")
+
+      # The sidebar's business tile turns into the logo without a reload.
+      assert has_element?(view, "#business-switcher-tile[data-business-logo]")
+      assert has_element?(view, ~s|#app-shell[style*="data:image/png;base64,"]|)
+    end
+
+    test "the Company Profile removes the logo, and the sidebar falls back to the initial",
+         %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/company")
+      refute has_element?(view, "#company-remove-logo")
+
+      logo =
+        file_input(view, "#company-logo-upload", :logo, [
+          %{name: "logo.png", content: png(), type: "image/png"}
+        ])
+
+      render_upload(logo, "logo.png")
+      path = Settings.get_organization().doc_logo_path
+      QuantumBilling.DataCase.remove_upload_on_exit(path)
+
+      view |> element("#company-remove-logo") |> render_click()
+
+      assert Settings.get_organization().doc_logo_path == nil
+      assert has_element?(view, "#company-initials")
+      refute has_element?(view, "#company-remove-logo")
+      refute has_element?(view, "#business-switcher-tile[data-business-logo]")
+      refute has_element?(view, ~s|#app-shell[style*="--business-logo"]|)
+      # The profile has no form, so removing must not leave a Save button behind.
+      refute has_element?(view, "button[form=settings-form]")
+    end
+
+    test "a page loaded with a logo already saved shows it in the sidebar", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/company")
+
+      logo =
+        file_input(view, "#company-logo-upload", :logo, [
+          %{name: "logo.png", content: png(), type: "image/png"}
+        ])
+
+      render_upload(logo, "logo.png")
+      path = Settings.get_organization().doc_logo_path
+      QuantumBilling.DataCase.remove_upload_on_exit(path)
+
+      {:ok, view, _html} = live(conn, ~p"/clients")
+      assert has_element?(view, "#business-switcher-tile[data-business-logo]")
+      assert has_element?(view, ~s|#app-shell[style*="data:image/png;base64,"]|)
+    end
+
+    # A big logo is not carried inside every page: the sidebar asks /uploads for it.
+    test "a large logo is linked, not inlined", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/company")
+
+      logo =
+        file_input(view, "#company-logo-upload", :logo, [
+          %{
+            name: "big.png",
+            content: png() <> :binary.copy(<<0>>, 150_000),
+            type: "image/png"
+          }
+        ])
+
+      render_upload(logo, "big.png")
+      path = Settings.get_organization().doc_logo_path
+      QuantumBilling.DataCase.remove_upload_on_exit(path)
+
+      assert has_element?(view, "#business-switcher-tile[data-business-logo]")
+      assert has_element?(view, ~s|#app-shell[style*="#{path}?v="]|)
+      refute has_element?(view, ~s|#app-shell[style*="data:"]|)
+    end
+
+    # A saved path whose file is gone (say, a cleaned build folder) must not
+    # draw a broken image: the sidebar and the profile show the initials.
+    test "a logo whose file is missing falls back to the initial", %{conn: conn} do
+      {:ok, _} =
+        Settings.update_section(
+          Settings.get_organization(),
+          %{"doc_logo_path" => "/uploads/biz_1-#{String.duplicate("0", 32)}.png"},
+          :customization
+        )
+
+      {:ok, view, _html} = live(conn, ~p"/settings/company")
+
+      refute has_element?(view, "#business-switcher-tile[data-business-logo]")
+      refute has_element?(view, ~s|#app-shell[style*="--business-logo"]|)
+      assert has_element?(view, "#company-initials")
+      refute has_element?(view, "#company-logo")
+      # Still removable, so the stale path can be cleared.
+      assert has_element?(view, "#company-remove-logo")
     end
 
     test "explains size and type validation errors in the picker", %{conn: conn} do
