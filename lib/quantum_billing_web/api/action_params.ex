@@ -5,8 +5,10 @@ defmodule QuantumBillingWeb.API.ActionParams do
   by name, as `QuantumBillingWeb.API.InvoiceParams` does for creation.
   """
 
+  alias QuantumBilling.CustomFields
   alias QuantumBilling.Money
   alias QuantumBilling.Payments.InvoicePayment
+  alias QuantumBillingWeb.API.CustomFieldParams
 
   @doc "A reference, amount in minor units and optional payment method."
   def payment(%{} = body) do
@@ -71,25 +73,43 @@ defmodule QuantumBillingWeb.API.ActionParams do
   invoice's proportion, as in the application. A credit note over what can
   still be credited is refused. Returns attrs for
   `CreditNotes.create_credit_note_for_invoice/2`, whose amounts are major units.
+  `custom_fields` takes the note fields marked "Include in API", with money in
+  minor units of the invoice's `currency`.
   """
   def credit_note(%{} = body, currency) do
-    with :ok <- only(body, ~w(type reason subtotal tax_total grand_total)),
+    with :ok <- only(body, ~w(type reason subtotal tax_total grand_total custom_fields)),
          {:ok, type} <- note_type(body["type"]),
          {:ok, reason} <- text(body, "reason", 200),
          {:ok, subtotal} <- paise(body, "subtotal", required: false),
          {:ok, tax_total} <- paise(body, "tax_total", required: false),
-         {:ok, grand_total} <- paise(body, "grand_total", required: false) do
+         {:ok, grand_total} <- paise(body, "grand_total", required: false),
+         {:ok, custom_fields} <- custom_fields(body["custom_fields"], currency) do
       attrs =
         %{"note_type" => type, "reason" => reason}
         |> put_major("subtotal", subtotal, currency)
         |> put_major("tax_total", tax_total, currency)
         |> put_major("grand_total", grand_total, currency)
+        |> put_custom(custom_fields)
 
       {:ok, attrs}
     end
   end
 
   def credit_note(_body, _currency), do: {:error, %{"body" => ["must be a JSON object"]}}
+
+  defp custom_fields(nil, _currency), do: {:ok, nil}
+
+  defp custom_fields(values, currency) do
+    CustomFieldParams.cast(
+      values,
+      CustomFields.api_definitions("credit_note"),
+      "custom_fields.",
+      currency
+    )
+  end
+
+  defp put_custom(attrs, nil), do: attrs
+  defp put_custom(attrs, custom), do: Map.put(attrs, "custom_fields", custom)
 
   defp only(body, allowed) do
     case body |> Map.keys() |> Enum.reject(&(&1 in allowed)) do

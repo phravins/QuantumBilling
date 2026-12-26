@@ -688,6 +688,9 @@
             "type": "integer",
             "nullable": true
           },
+          "custom_fields": {
+            "$ref": "#/components/schemas/CustomFields"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -963,6 +966,9 @@
           "grand_total": {
             "type": "integer",
             "description": "Defaults to the invoice's (minor units; 10^currency_exponent = one unit)"
+          },
+          "custom_fields": {
+            "$ref": "#/components/schemas/CustomFields"
           }
         },
         "additionalProperties": false,

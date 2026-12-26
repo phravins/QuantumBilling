@@ -46,6 +46,21 @@ defmodule QuantumBillingWeb.API.CustomFieldsTest do
       "include_in_api" => false
     })
 
+    field.("credit_note", %{"label" => "PO number", "type" => "money", "include_in_api" => true})
+
+    field.("credit_note", %{
+      "label" => "Approval ref",
+      "type" => "text",
+      "include_in_api" => true,
+      "required" => "true"
+    })
+
+    field.("credit_note", %{
+      "label" => "Internal note",
+      "type" => "text",
+      "include_in_api" => false
+    })
+
     %{owner: user}
   end
 
@@ -158,6 +173,67 @@ defmodule QuantumBillingWeb.API.CustomFieldsTest do
     conn = raw |> api_conn() |> api_post(~p"/api/v1/invoices", body)
 
     assert %{"error" => %{"fields" => %{"custom_fields.deposit" => _}}} = json_response(conn, 422)
+  end
+
+  test "a credit note shows and takes its API fields, with money in paise", %{owner: owner} do
+    client = client_fixture()
+    invoice = invoice_fixture(%{client_id: client.id, grand_total: 118_000})
+    {raw, _key} = api_key_fixture(["credit_notes:write", "credit_notes:read"], %{owner: owner})
+
+    conn =
+      raw
+      |> api_conn()
+      |> api_post(~p"/api/v1/invoices/#{invoice.id}/credit-notes", %{
+        "type" => "credit",
+        "reason" => "Damaged goods",
+        "custom_fields" => %{"po_number" => 125_050, "approval_ref" => "APR-1"}
+      })
+
+    assert %{"data" => data} = json_response(conn, 201)
+
+    assert data["custom_fields"] == %{"po_number" => 125_050, "approval_ref" => "APR-1"}
+
+    note = QuantumBilling.CreditNotes.get_credit_note!(data["id"])
+    assert note.custom_fields == %{"po_number" => 125_050, "approval_ref" => "APR-1"}
+
+    shown =
+      raw |> api_conn() |> get(~p"/api/v1/credit-notes/#{data["id"]}") |> json_response(200)
+
+    assert shown["data"]["custom_fields"] == %{"po_number" => 125_050, "approval_ref" => "APR-1"}
+
+    listed = raw |> api_conn() |> get(~p"/api/v1/credit-notes") |> json_response(200)
+    item = Enum.find(listed["data"], &(&1["id"] == data["id"]))
+    assert item["custom_fields"] == %{"po_number" => 125_050, "approval_ref" => "APR-1"}
+  end
+
+  test "a credit note refuses API-hidden fields and creates without custom_fields", %{
+    owner: owner
+  } do
+    client = client_fixture()
+    invoice = invoice_fixture(%{client_id: client.id, grand_total: 118_000})
+    {raw, _key} = api_key_fixture(["credit_notes:write"], %{owner: owner})
+    path = ~p"/api/v1/invoices/#{invoice.id}/credit-notes"
+
+    refused =
+      raw
+      |> api_conn()
+      |> api_post(path, %{
+        "type" => "credit",
+        "reason" => "Damaged goods",
+        "custom_fields" => %{"internal_note" => "Confidential"}
+      })
+
+    assert %{"error" => %{"fields" => fields}} = json_response(refused, 422)
+    assert Map.has_key?(fields, "custom_fields.internal_note")
+
+    # The required Approval ref field is only checked when custom_fields is sent.
+    plain =
+      raw
+      |> api_conn()
+      |> api_post(path, %{"type" => "credit", "reason" => "Damaged goods"})
+
+    assert %{"data" => data} = json_response(plain, 201)
+    assert data["custom_fields"] == %{}
   end
 
   test "an e-way bill shows only the fields marked for the API", %{owner: owner} do
