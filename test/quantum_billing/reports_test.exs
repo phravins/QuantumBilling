@@ -186,6 +186,28 @@ defmodule QuantumBilling.ReportsTest do
                Reports.top_client_totals(@all)
     end
 
+    test "ranks and limits clients after applying each invoice's signed round-off" do
+      for {number, client, taxable, adjustment} <- [
+            {"A-1", "Alpha", 10_049, -49},
+            {"A-2", "Alpha", 10_049, -49},
+            {"B-1", "Beta", 20_051, 49}
+          ] do
+        insert_invoice(%{
+          invoice_number: number,
+          client_name: client,
+          taxable_value: taxable,
+          cgst_amount: 0,
+          sgst_amount: 0,
+          round_off: adjustment,
+          grand_total: taxable + adjustment
+        })
+      end
+
+      beta = %{client: "Beta", value: 20_100}
+      assert Reports.top_client_totals(@all) == [beta, %{client: "Alpha", value: 20_000}]
+      assert Reports.top_client_totals(@all, 1) == [beta]
+    end
+
     test "respects the limit" do
       for n <- 1..8 do
         insert_invoice(%{invoice_number: "INV-#{n}", client_name: "Client #{n}"})
