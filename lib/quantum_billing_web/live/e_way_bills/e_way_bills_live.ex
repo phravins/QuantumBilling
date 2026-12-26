@@ -314,6 +314,52 @@ defmodule QuantumBillingWeb.EWayBillsLive do
         </:actions>
       </.header>
 
+fix/accessible-action-menus
+      <div class="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <form
+          id="ewb-search"
+          phx-change="search"
+          phx-submit="search"
+          class="relative w-full sm:max-w-xs"
+        >
+          <.icon
+            name="hero-magnifying-glass"
+            class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-base-content/45"
+          />
+          <input
+            type="text"
+            name="q"
+            value={@search}
+            phx-debounce="300"
+            placeholder="Search e-way bills..."
+            class={filter_input_class()}
+          />
+        </form>
+
+        <div class="flex items-center gap-2">
+          <.action_menu
+            id="e-way-bill-status-filter"
+            label="Filter e-way bills by status"
+            trigger_class={filter_button_class()}
+            menu_class="z-10 mt-2 w-56"
+          >
+            <:trigger>
+              <.icon name="hero-funnel" class="size-3.5" /> {@status_filter}
+              <.icon name="hero-chevron-down" class="size-3.5" />
+            </:trigger>
+            <li :for={s <- @status_options}>
+              <button
+                type="button"
+                role="menuitem"
+                class="w-full rounded-field px-3 py-2 text-left hover:bg-base-200"
+                phx-click="filter_status"
+                phx-value-status={s}
+              >
+                {s}
+              </button>
+            </li>
+          </.action_menu>
+
       <.view_bar id="ewb-view-bar" name="All E-Way Bills">
         <.view_search id="ewb-search" value={@search} placeholder="Search e-way bills..." />
 
@@ -321,6 +367,7 @@ defmodule QuantumBillingWeb.EWayBillsLive do
           <div tabindex="0" role="button" class={filter_button_class()}>
             <.icon name="hero-funnel" class="size-3.5" /> {@status_filter}
           </div>
+
 
           <ul
             tabindex="0"

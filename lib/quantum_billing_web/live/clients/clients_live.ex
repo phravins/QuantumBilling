@@ -348,6 +348,58 @@ defmodule QuantumBillingWeb.ClientsLive do
         </:actions>
       </.header>
 
+ fix/accessible-action-menus
+      <div class="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <form
+          phx-change="search"
+          phx-submit="search"
+          id="clients-search"
+          class="relative w-full sm:max-w-xs"
+        >
+          <.icon
+            name="hero-magnifying-glass"
+            class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-base-content/45"
+          />
+          <input
+            type="text"
+            name="q"
+            value={@search}
+            phx-debounce="300"
+            placeholder="Search clients..."
+            class={filter_input_class()}
+          />
+        </form>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <.custom_filters
+            id="client-custom-filters"
+            definitions={@filter_definitions}
+            filters={@custom_filter}
+          />
+
+          <.action_menu
+            id="client-status-filter"
+            label="Filter clients by status"
+            trigger_class={filter_button_class()}
+            menu_class="w-56"
+          >
+            <:trigger>
+              <.icon name="hero-funnel" class="size-3.5" /> {@status_filter}
+              <.icon name="hero-chevron-down" class="size-3.5" />
+            </:trigger>
+            <li :for={s <- @status_options}>
+              <button
+                type="button"
+                role="menuitem"
+                class="w-full rounded-field px-3 py-2 text-left hover:bg-base-200"
+                phx-click="filter_status"
+                phx-value-status={s}
+              >
+                {s}
+              </button>
+            </li>
+          </.action_menu>
+
       <.view_bar id="clients-view-bar" name="All Clients">
         <.view_search id="clients-search" value={@search} placeholder="Search clients..." />
 
@@ -361,6 +413,7 @@ defmodule QuantumBillingWeb.ClientsLive do
           <div tabindex="0" role="button" class={filter_button_class()}>
             <.icon name="hero-funnel" class="size-3.5" /> {@status_filter}
           </div>
+
 
           <ul
             tabindex="0"
@@ -629,6 +682,22 @@ defmodule QuantumBillingWeb.ClientsLive do
                         <.icon name="hero-eye" class="size-4" />
                       </.link>
 
+ fix/accessible-action-menus
+                      <.action_menu
+                        id={"client-row-actions-#{row.id}"}
+                        label={"More actions for #{row.name}"}
+                        trigger_class={row_action_class()}
+                        menu_class="w-52"
+                      >
+                        <:trigger>
+                          <.icon name="hero-ellipsis-vertical" class="size-4" />
+                        </:trigger>
+                        <li>
+                          <.link
+                            role="menuitem"
+                            class="flex w-full items-center gap-2 rounded-field px-3 py-2 hover:bg-base-200"
+                            navigate={~p"/clients/#{row.id}/edit"}
+
                       <.row_menu
                         id={"client-menu-#{row.id}"}
                         label={"More actions for #{row.name}"}
@@ -637,10 +706,37 @@ defmodule QuantumBillingWeb.ClientsLive do
                           <.link
                             id={"edit-client-#{row.id}"}
                             patch={~p"/clients/#{row.id}/edit"}
+
                           >
                             <.icon name="hero-pencil-square" class="size-4" /> Edit client
                           </.link>
                         </li>
+ fix/accessible-action-menus
+                        <li>
+                          <.link
+                            role="menuitem"
+                            class="flex w-full items-center gap-2 rounded-field px-3 py-2 hover:bg-base-200"
+                            navigate={~p"/invoices?q=#{row.name}"}
+                          >
+                            <.icon name="hero-document-text" class="size-4" /> View invoices
+                          </.link>
+                        </li>
+                        <li>
+                          <.link
+                            role="menuitem"
+                            class="flex w-full items-center gap-2 rounded-field px-3 py-2 hover:bg-base-200"
+                            navigate={~p"/invoices/new"}
+                          >
+                            <.icon name="hero-plus" class="size-4" /> New invoice
+                          </.link>
+                        </li>
+                        <li class="px-3 pt-2 text-xs font-semibold text-base-content/60">Status</li>
+                        <li :for={status <- Clients.statuses()}>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            class="flex w-full items-center gap-2 rounded-field px-3 py-2 hover:bg-base-200"
+
 
                         <li>
                           <.link navigate={~p"/invoices?q=#{row.name}"}>
@@ -659,6 +755,7 @@ defmodule QuantumBillingWeb.ClientsLive do
                         <li :for={status <- Clients.statuses()}>
                           <button
                             type="button"
+
                             phx-click="set_status"
                             phx-value-id={row.id}
                             phx-value-status={status}
@@ -675,7 +772,11 @@ defmodule QuantumBillingWeb.ClientsLive do
                             /> {status}
                           </button>
                         </li>
+ fix/accessible-action-menus
+                      </.action_menu>
+
                       </.row_menu>
+
 
                       <button
                         type="button"
