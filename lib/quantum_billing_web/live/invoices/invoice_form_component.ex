@@ -449,9 +449,11 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
     |> assign(:credit_limit_warning, credit_limit_warning(socket, invoice))
   end
 
-  # A warning, not an error: the invoice can still be saved. The invoice's own
-  # stored total is left out of the outstanding figure while editing, so it is
-  # not counted twice.
+  # A warning, not an error: the invoice can still be saved. While editing, the
+  # invoice's stored share of the outstanding is swapped for its share after the
+  # edit, by the same rule, so it is not counted twice. A paid, cancelled or
+  # binned invoice adds only what it would still be owed, usually nothing, and
+  # an invoice that adds nothing raises no warning.
   defp credit_limit_warning(socket, invoice) do
     stored = socket.assigns.invoice
     client = invoice.client_id && Clients.get_client(invoice.client_id)
@@ -466,19 +468,15 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
             else: 0
 
         base = max(outstanding - own, 0)
-        new_total = invoice.grand_total || 0
+        adds = own_invoice_outstanding(%{stored | grand_total: invoice.grand_total || 0})
 
-        case Clients.credit_limit_excess(base, limit, new_total) do
-          0 ->
-            nil
-
-          _excess ->
-            %{
-              client_name: client.name,
-              resulting_outstanding: base + new_total,
-              limit: limit,
-              currency: invoice.currency || socket.assigns.currency
-            }
+        if adds > 0 and Clients.credit_limit_excess(base, limit, adds) > 0 do
+          %{
+            client_name: client.name,
+            resulting_outstanding: base + adds,
+            limit: limit,
+            currency: invoice.currency || socket.assigns.currency
+          }
         end
 
       _no_limit ->
@@ -486,7 +484,8 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
     end
   end
 
-  # The part of the client's outstanding this invoice contributes today.
+  # The part of the client's outstanding this invoice contributes, by the rule
+  # Invoices.outstanding_by_client sums.
   defp own_invoice_outstanding(%Invoice{deleted_at: %DateTime{}}), do: 0
   defp own_invoice_outstanding(%Invoice{status: "Cancelled"}), do: 0
 

@@ -5,6 +5,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
 
   alias QuantumBilling.Clients
   alias QuantumBilling.Invoices
+  alias QuantumBilling.Payments
   alias QuantumBilling.Settings
 
   setup :register_and_log_in_user
@@ -1122,6 +1123,37 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
       assert has_element?(view, "#credit-limit-warning")
       assert html =~ "1,18,000.00"
       assert html =~ "1,00,000.00"
+    end
+
+    test "a paid invoice opened for editing adds nothing to the outstanding", %{conn: conn} do
+      client = credit_client("100000")
+      {:ok, paid} = Invoices.create_invoice(params_for(client, "50000"))
+      {:ok, _unpaid} = Invoices.create_invoice(params_for(client, "50000"))
+      assert {:ok, _} = Payments.record_payment(paid, "NEFT-41", paid.grand_total)
+
+      {:ok, view, _html} = live(conn, ~p"/invoices/#{paid.id}/edit")
+      refute has_element?(view, "#credit-limit-warning")
+
+      # The client is now over the limit, but not because of the paid invoice.
+      {:ok, _unpaid} = Invoices.create_invoice(params_for(client, "50000"))
+      {:ok, view, _html} = live(conn, ~p"/invoices/#{paid.id}/edit")
+      refute has_element?(view, "#credit-limit-warning")
+    end
+
+    test "a paid invoice raised above what was paid adds only the difference", %{conn: conn} do
+      client = credit_client("100000")
+      {:ok, paid} = Invoices.create_invoice(params_for(client, "50000"))
+      {:ok, _unpaid} = Invoices.create_invoice(params_for(client, "50000"))
+      assert {:ok, _} = Payments.record_payment(paid, "NEFT-41", paid.grand_total)
+
+      {:ok, view, _html} = live(conn, ~p"/invoices/#{paid.id}/edit")
+
+      render_change(element(view, "#invoice-form"), %{
+        "invoice" => params_for(client, "100000")
+      })
+
+      # 59,000 owed on the other invoice, plus 59,000 above the 59,000 paid.
+      assert view |> element("#credit-limit-warning") |> render() =~ "1,18,000.00"
     end
   end
 end

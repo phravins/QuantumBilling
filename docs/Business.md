@@ -170,7 +170,7 @@ Registered, composition, and SEZ client types require a GSTIN. The application c
 
 For a VAT business the client form asks for the client's country and VAT number instead, and checks the number's format for that country; the GSTIN, PAN and state checks are skipped. The form also shows any custom fields defined for clients.
 
-The directory's outstanding figures are, per client, the invoices still owed plus non-cancelled debit notes, less non-cancelled credit notes, floored at zero. A credit note on a paid invoice counts too, so it reduces what the same client owes on other invoices. Credit limits, opening balances, and client status are stored client attributes; they are not a full credit-control or account-ledger engine. A saved credit limit does not establish an enforced approval workflow for new invoices.
+The directory's outstanding figures are, per client, the invoices still owed plus non-cancelled debit notes, less non-cancelled credit notes, floored at zero. A credit note on a paid invoice counts too, so it reduces what the same client owes on other invoices. Credit limits, opening balances, and client status are stored client attributes; they are not a full credit-control or account-ledger engine. A saved credit limit does not establish an enforced approval workflow for new invoices. The invoice form only warns, without blocking the save, when the invoice would take the client's outstanding past their limit: an invoice being edited counts once, at its new total, and a paid, cancelled or binned invoice counts only what would still be owed on it.
 
 Changing a client later does not automatically rewrite the customer details copied onto an existing invoice.
 
