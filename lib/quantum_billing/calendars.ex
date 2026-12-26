@@ -44,6 +44,28 @@ defmodule QuantumBilling.Calendars do
     end)
   end
 
+  @doc """
+  Calendar connections `user` set up, in every business. They stay when the
+  account is deleted (the foreign key is nilified), so the account settings
+  page lists them before deletion.
+  """
+  def connections_connected_by(%User{id: user_id}) do
+    Businesses.list_all()
+    |> Enum.flat_map(fn business ->
+      providers =
+        Repo.with_business(business, fn ->
+          Repo.all(
+            from c in Connection,
+              where: c.connected_by_id == ^user_id,
+              order_by: [asc: c.id],
+              select: c.provider
+          )
+        end)
+
+      Enum.map(providers, &%{business: business, provider: &1})
+    end)
+  end
+
   def change_caldav(attrs \\ %{}), do: Connection.caldav_changeset(%Connection{}, attrs)
 
   @doc """

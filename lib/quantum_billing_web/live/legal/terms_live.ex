@@ -11,7 +11,7 @@ defmodule QuantumBillingWeb.TermsLive do
   import QuantumBillingWeb.Legal.LegalComponents
 
   @effective_on ~D[2026-11-14]
-  @updated_on ~D[2026-11-14]
+  @updated_on ~D[2026-12-25]
 
   def mount(_params, _session, socket) do
     {:ok,
@@ -275,9 +275,13 @@ defmodule QuantumBillingWeb.TermsLive do
 
       <.legal_section id="terms-termination" title="15. Suspension and termination">
         <p>
-          You may stop using the service at any time and ask us to close your account. We may
-          suspend or terminate access, with notice where practical, for breach of these terms,
-          suspected fraud or misuse, or where the law requires it.
+          You may stop using the service at any time. You can delete your own account from Account
+          Settings after confirming your password (and two-factor code if enabled). This closes
+          your account and removes your personal data as described in our Privacy Policy, while
+          each business keeps its records. If you are the only owner of a business, add another
+          owner first. You can also ask us to close your account. We may suspend or terminate
+          access, with notice where practical, for breach of these terms, suspected fraud or
+          misuse, or where the law requires it.
         </p>
 
         <p>

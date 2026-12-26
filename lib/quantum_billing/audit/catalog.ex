@@ -132,6 +132,7 @@ defmodule QuantumBilling.Audit.Catalog do
     {"invitation_revoked", "Revoked invitation", "Team", "hero-user-minus", :danger},
     {"member_role_changed", "Changed member's role", "Team", "hero-shield-check", :update},
     {"member_removed", "Removed member", "Team", "hero-user-minus", :danger},
+    {"member_account_deleted", "Deleted member account", "Team", "hero-user-minus", :danger},
     # API, webhooks and integrations
     {"api_key_created", "Created API key", "Integrations", "hero-key", :create},
     {"api_key_revoked", "Revoked API key", "Integrations", "hero-key", :danger},
