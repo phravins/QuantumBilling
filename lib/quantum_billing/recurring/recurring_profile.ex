@@ -15,6 +15,7 @@ defmodule QuantumBilling.Recurring.RecurringProfile do
 
   @frequencies ["Monthly", "Quarterly", "Annually"]
   @statuses ["Active", "Paused"]
+  @billing_problem_prefix "Cannot bill: "
 
   schema "recurring_profiles" do
     field :title, :string
@@ -145,6 +146,32 @@ defmodule QuantumBilling.Recurring.RecurringProfile do
       do: failures >= @max_circuit_failures
 
   def auto_paused?(_profile), do: false
+
+  @doc """
+  Pauses a profile whose items cannot be billed safely, and records why.
+  """
+  def pause_for_billing_problem_changeset(profile, reason) do
+    change(profile,
+      status: "Paused",
+      consecutive_failures: 1,
+      last_failed_at: DateTime.truncate(Compliance.now(), :second),
+      last_failure_reason: billing_problem_reason(reason)
+    )
+  end
+
+  @doc "The failure reason text stored when a profile is paused for a billing problem."
+  def billing_problem_reason(reason) when is_binary(reason), do: @billing_problem_prefix <> reason
+
+  @doc """
+  Whether the profile was paused because a run could not bill its items safely,
+  rather than by its owner or the circuit breaker. Such a profile keeps its
+  next run date, so reactivating it bills the missed cycle.
+  """
+  def paused_for_billing_problem?(%__MODULE__{status: "Paused", last_failure_reason: reason})
+      when is_binary(reason),
+      do: String.starts_with?(reason, @billing_problem_prefix)
+
+  def paused_for_billing_problem?(_profile), do: false
 
   @doc """
   Resets failure tracking on successful billing.

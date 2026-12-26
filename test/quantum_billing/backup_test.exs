@@ -540,7 +540,19 @@ defmodule QuantumBilling.BackupTest do
           title: "Monthly retainer",
           client_id: client.id,
           next_run_date: ~D[2026-01-31],
-          auto_send_email: false
+          auto_send_email: false,
+          items_json:
+            Jason.encode!([
+              %{
+                "description" => "Monthly retainer",
+                "hsn_sac" => "998314",
+                "quantity" => 1,
+                "unit" => "Nos",
+                "rate" => 1_000,
+                "tax_rate" => 18,
+                "position" => 1
+              }
+            ])
         })
 
       assert {:ok, _invoice} = Recurring.process_profile(profile, ~D[2026-01-31])

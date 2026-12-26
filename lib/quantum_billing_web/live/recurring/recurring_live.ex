@@ -30,7 +30,9 @@ defmodule QuantumBillingWeb.RecurringLive do
 
   defp status_message(profile, %{status: "Active", next_run_date: next}) do
     cond do
-      RecurringProfile.auto_paused?(profile) and not Date.after?(next, Compliance.local_date()) ->
+      (RecurringProfile.auto_paused?(profile) or
+         RecurringProfile.paused_for_billing_problem?(profile)) and
+          not Date.after?(next, Compliance.local_date()) ->
         "Profile reactivated. The cycle due on #{Calendar.strftime(next, "%d %b %Y")} " <>
           "was never billed; the next run, or Run Pending Now, bills it."
 
@@ -236,6 +238,13 @@ defmodule QuantumBillingWeb.RecurringLive do
     end
   end
 
+  defp items_warning_title(:no_items), do: "No items are set. This profile cannot bill until items are fixed."
+
+  defp items_warning_title(:invalid_items),
+    do: "The profile's items are invalid. This profile cannot bill until items are fixed."
+
+  defp items_warning_title(_reason), do: "This profile cannot bill until its items are fixed."
+
   defp close_modal(socket) do
     assign(socket,
       show_modal: false,
@@ -368,6 +377,18 @@ defmodule QuantumBillingWeb.RecurringLive do
                         <span id={"recurring-status-#{p.id}"} class="badge badge-success text-xs">Active</span>
                       <% true -> %>
                         <span id={"recurring-status-#{p.id}"} class="badge badge-ghost text-xs">Paused</span>
+                    <% end %>
+                    <%= case Recurring.items(p) do %>
+                      <% {:error, reason} -> %>
+                        <span
+                          id={"recurring-items-warning-#{p.id}"}
+                          class="badge badge-warning badge-sm text-[10px] gap-1"
+                          title={items_warning_title(reason)}
+                        >
+                          <.icon name="hero-exclamation-triangle" class="size-3" />
+                          Needs attention
+                        </span>
+                      <% {:ok, _items} -> %>
                     <% end %>
                   </td>
                   <td>

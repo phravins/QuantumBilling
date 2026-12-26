@@ -141,6 +141,22 @@ defmodule QuantumBillingWeb.RecordCustomFieldsLiveTest do
     assert [profile] = Recurring.list_profiles()
     assert %{"plan" => _gold} = profile.custom_fields
 
+    # The profile form cannot enter items yet; give it a valid line before billing.
+    items =
+      Jason.encode!([
+        %{
+          "description" => "Gold retainer",
+          "hsn_sac" => "998314",
+          "quantity" => 1,
+          "unit" => "Nos",
+          "rate" => 1_000,
+          "tax_rate" => 18,
+          "position" => 1
+        }
+      ])
+
+    {:ok, profile} = Recurring.update_profile(profile, %{items_json: items})
+
     assert {:ok, invoice} = Recurring.process_profile(profile)
     [invoice_plan] = QuantumBilling.CustomFields.active_definitions("invoice")
     assert invoice.custom_fields == %{"plan" => choice_id(invoice_plan, "gold")}

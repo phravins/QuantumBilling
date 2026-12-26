@@ -35,7 +35,19 @@ defmodule QuantumBillingWeb.RecurringLiveTest do
             "client_id" => client.id,
             "title" => "Monthly retainer",
             "frequency" => "Monthly",
-            "next_run_date" => Date.to_iso8601(Date.utc_today())
+            "next_run_date" => Date.to_iso8601(Date.utc_today()),
+            "items_json" =>
+              Jason.encode!([
+                %{
+                  "description" => "Monthly retainer",
+                  "hsn_sac" => "998314",
+                  "quantity" => 1,
+                  "unit" => "Nos",
+                  "rate" => 1_000,
+                  "tax_rate" => 18,
+                  "position" => 1
+                }
+              ])
           },
           attrs
         )
@@ -306,18 +318,49 @@ defmodule QuantumBillingWeb.RecurringLiveTest do
     end
   end
 
-  describe "circuit breaker and run_now feedback" do
-    test "run_now shows error flash when all due profiles fail", %{conn: conn} do
+  test "a profile with no items shows a Needs attention warning", %{conn: conn} do
+    profile = profile(client(), %{"items_json" => "[]", "title" => "Empty retainer"})
+
+    {:ok, view, _html} = live(conn, ~p"/recurring")
+
+    assert has_element?(view, "#recurring-items-warning-#{profile.id}", "Needs attention")
+    assert has_element?(view, "#recurring-status-#{profile.id}", "Active")
+  end
+
+  test "reactivating a profile paused for invalid items keeps the missed date and says so",
+       %{conn: conn} do
+    profile =
+      profile(client(), %{
+        "next_run_date" => "2026-01-15",
+        "auto_send_email" => false,
+        "items_json" => "[]"
+      })
+
+    assert {:skip, :no_items} = Recurring.process_profile(profile, ~D[2026-01-15])
+    assert Recurring.get_profile!(profile.id).status == "Paused"
+
+    {:ok, view, _html} = live(conn, ~p"/recurring")
+
+    html = render_click(view, "toggle_status", %{"id" => to_string(profile.id)})
+    assert html =~ "was never billed"
+
+    assert %{status: "Active", next_run_date: ~D[2026-01-15]} =
+             Recurring.get_profile!(profile.id)
+  end
+
+  describe "run_now feedback" do
+    test "run_now reports a profile skipped for invalid items", %{conn: conn} do
       client = client()
       invalid_items = Jason.encode!([%{"description" => "", "quantity" => 0, "rate" => 100}])
-      profile(client, %{"items_json" => invalid_items})
+      profile = profile(client, %{"items_json" => invalid_items})
 
       {:ok, view, _html} = live(conn, ~p"/recurring")
       html = render_click(view, "run_now")
-      assert html =~ "Failed to process 1 profile(s)"
+      assert html =~ "Skipped 1 due recurring profile(s)."
+      assert Recurring.get_profile!(profile.id).status == "Paused"
     end
 
-    test "run_now shows error flash when some profiles succeed and some fail", %{conn: conn} do
+    test "run_now reports a healthy profile billed and an invalid one skipped", %{conn: conn} do
       client = client()
       profile(client, %{"title" => "Healthy Retainer"})
       invalid_items = Jason.encode!([%{"description" => "", "quantity" => 0, "rate" => 100}])
@@ -325,7 +368,7 @@ defmodule QuantumBillingWeb.RecurringLiveTest do
 
       {:ok, view, _html} = live(conn, ~p"/recurring")
       html = render_click(view, "run_now")
-      assert html =~ "Generated 1 invoice(s), 1 profile(s) failed"
+      assert html =~ "Processed 1 due recurring invoice(s)! Skipped 1 profile(s)."
     end
 
     test "run_now shows info flash when no profiles are due", %{conn: conn} do

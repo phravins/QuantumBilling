@@ -153,6 +153,7 @@ defmodule QuantumBilling.Recurring do
   # is still owed, so the next run bills it.
   defp skip_paused_cycles(%Ecto.Changeset{data: %{status: "Paused"} = paused} = changeset, today) do
     with false <- RecurringProfile.auto_paused?(paused),
+         false <- RecurringProfile.paused_for_billing_problem?(paused),
          "Active" <- Ecto.Changeset.get_change(changeset, :status),
          nil <- Ecto.Changeset.get_change(changeset, :next_run_date),
          %Date{} = date <- Ecto.Changeset.get_field(changeset, :next_run_date),
@@ -324,10 +325,67 @@ defmodule QuantumBilling.Recurring do
       {:error, {:skip, reason}} ->
         {:skip, reason}
 
+      {:error, {:unbillable, reason}} ->
+        skip_unbillable_profile(profile, describe_items_failure(reason), reason)
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        skip_unbillable_profile(profile, describe_failure_reason(changeset), :invalid_items)
+
       {:error, reason} ->
         handle_billing_failure(profile, reason, today)
     end
   end
+
+  # No invoice or email is created for a profile whose items cannot be billed.
+  # The profile is paused so the daily sweep does not retry it, and the owner
+  # sees the reason in the notification bell, the audit trail and the list.
+  defp skip_unbillable_profile(%RecurringProfile{} = profile, reason_text, skip_reason) do
+    current_profile = Repo.get(RecurringProfile, profile.id) || profile
+
+    case current_profile
+         |> RecurringProfile.pause_for_billing_problem_changeset(reason_text)
+         |> Repo.update() do
+      {:ok, updated} ->
+        Logger.warning(
+          "[Recurring] profile #{updated.id} (\"#{updated.title}\") paused; no invoice generated: #{reason_text}"
+        )
+
+        Audit.log_event(
+          :recurring_profile_billing_skipped,
+          "RecurringProfile",
+          updated.id,
+          label: updated.title,
+          details: %{
+            title: updated.title,
+            reason: reason_text,
+            next_run_date: updated.next_run_date && Date.to_iso8601(updated.next_run_date)
+          }
+        )
+
+        Notifications.notify(%{
+          kind: "invoice",
+          severity: "error",
+          title: "Recurring Billing Paused: #{updated.title}",
+          body:
+            "No invoice was generated and the profile was paused. Reason: #{reason_text}. " <>
+              "Fix the profile's items, then reactivate it.",
+          path: "/recurring",
+          dedupe_key:
+            "recurring_billing_skipped:#{updated.id}:#{updated.next_run_date && Date.to_iso8601(updated.next_run_date)}"
+        })
+
+      {:error, changeset} ->
+        Logger.error(
+          "[Recurring] failed to pause profile #{profile.id} after a skipped run: #{inspect(changeset.errors)}"
+        )
+    end
+
+    {:skip, skip_reason}
+  end
+
+  defp describe_items_failure(:no_items), do: "no items are set"
+  defp describe_items_failure(:invalid_items), do: "the items are invalid"
+  defp describe_items_failure(reason) when is_binary(reason), do: reason
 
   defp handle_billing_failure(%RecurringProfile{} = profile, reason, today) do
     current_profile = Repo.get(RecurringProfile, profile.id) || profile
@@ -465,9 +523,17 @@ defmodule QuantumBilling.Recurring do
     else
       next = advance_date(date, profile.frequency, profile.billing_day)
 
-      with {:ok, invoice} <-
-             Invoices.create_invoice(invoice_attrs(profile, profile.client, date, next)) do
-        issue_due_cycles(%{profile | next_run_date: next}, today, [invoice | invoices])
+      case items(profile) do
+        {:ok, line_items} ->
+          with {:ok, invoice} <-
+                 Invoices.create_invoice(
+                   invoice_attrs(profile, profile.client, date, next, line_items)
+                 ) do
+            issue_due_cycles(%{profile | next_run_date: next}, today, [invoice | invoices])
+          end
+
+        {:error, reason} ->
+          {:error, {:unbillable, reason}}
       end
     end
   end
@@ -516,7 +582,7 @@ defmodule QuantumBilling.Recurring do
   defp maybe_queue_email(_profile, _client, _invoice), do: :ok
 
   # The cycle runs from its own date to the day before the next one.
-  defp invoice_attrs(%RecurringProfile{} = profile, client, cycle_date, next_date) do
+  defp invoice_attrs(%RecurringProfile{} = profile, client, cycle_date, next_date, items) do
     %{
       client_id: client.id,
       client_name: client.name,
@@ -532,7 +598,7 @@ defmodule QuantumBilling.Recurring do
       remarks:
         "Generated automatically from recurring profile: #{profile.title}\n" <>
           "Period: #{period_text(cycle_date, Date.add(next_date, -1))}",
-      items: items(profile),
+      items: items,
       custom_fields: carried_fields(profile),
       custom_fields_system: true
     }
@@ -562,24 +628,36 @@ defmodule QuantumBilling.Recurring do
     end)
   end
 
-  # A profile with no items bills a single line for its title.
-  defp items(%RecurringProfile{items_json: json, title: title}) do
-    case Jason.decode(json || "[]") do
-      {:ok, [_ | _] = parsed} ->
-        parsed
+  @doc """
+  The profile's stored line items, without any fallback.
 
-      _empty_or_invalid ->
-        [
-          %{
-            "description" => title,
-            "hsn_sac" => "998314",
-            "quantity" => 1,
-            "unit" => "Nos",
-            "rate" => 10_000,
-            "tax_rate" => 18,
-            "position" => 1
-          }
-        ]
+  Returns `{:ok, items}` only when `items_json` decodes to a non-empty list of
+  item maps. Empty or missing data is `{:error, :no_items}`; malformed JSON or
+  any other shape is `{:error, :invalid_items}`. Invoice validation of each
+  item, such as its tax rate, happens when the invoice is created.
+  """
+  def items(%RecurringProfile{items_json: json}) do
+    cond do
+      is_nil(json) ->
+        {:error, :no_items}
+
+      not is_binary(json) ->
+        {:error, :invalid_items}
+
+      String.trim(json) == "" ->
+        {:error, :no_items}
+
+      true ->
+        case Jason.decode(json) do
+          {:ok, []} ->
+            {:error, :no_items}
+
+          {:ok, items} when is_list(items) ->
+            if Enum.all?(items, &is_map/1), do: {:ok, items}, else: {:error, :invalid_items}
+
+          _invalid ->
+            {:error, :invalid_items}
+        end
     end
   end
 
