@@ -79,6 +79,22 @@ defmodule QuantumBilling.Clients do
     |> put_outstanding()
   end
 
+  @doc """
+  The amount, in paise, by which `outstanding + invoice_total` passes `limit`.
+
+  Returns 0 when within the limit, or when the limit is nil or 0 (no limit).
+  """
+  def credit_limit_excess(outstanding, limit, invoice_total)
+      when is_integer(outstanding) and is_integer(invoice_total) do
+    if is_integer(limit) and limit > 0 do
+      max(outstanding + invoice_total - limit, 0)
+    else
+      0
+    end
+  end
+
+  def credit_limit_excess(_outstanding, _limit, _invoice_total), do: 0
+
   @doc "What `client` still owes in paise, computed from its invoices and notes."
   def outstanding(%Client{id: id}) do
     case Repo.one(Invoices.outstanding_by_client([id])) do
