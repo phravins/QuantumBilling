@@ -65,6 +65,10 @@ defmodule QuantumBilling.Backup do
     "credit_notes" => ~w(subtotal tax_total grand_total)
   }
 
+  # Security logs are kept for at least a year (DPDP Rules 2025, Rule 6). A backup
+  # from before that minimum may carry the old 90-day default.
+  @min_audit_retention_days 365
+
   # Credentials are excluded, and so are sign-in rules: they belong to the installation.
   @organization_fields ~w(company_name trade_name address city pincode phone email gstin pan
                           state currency financial_year timezone date_format invoice_prefix
@@ -143,7 +147,12 @@ defmodule QuantumBilling.Backup do
 
   # deleted_at travels with the backup so binned records stay in the Bin.
   @profile_fields ~w(id title frequency next_run_date billing_day status auto_send_email client_id
+ feat/120-recurring-reverse-charge
                      items_json reverse_charge deleted_at custom_fields)a
+
+                     items_json consecutive_failures last_failed_at last_failure_reason
+                     deleted_at custom_fields)a
+
 
   @reverse_charge_fields ~w(rc_cgst_amount rc_sgst_amount rc_igst_amount rc_cess_amount
                             rc_tax_amount)a
@@ -166,8 +175,8 @@ defmodule QuantumBilling.Backup do
   # No author: the file may be restored where that user doesn't exist. Private
   # tasks and "email me" are skipped for the same reason.
   @compliance_task_fields ~w(id title notes category custom_category due_date kind status
-                             completed_at remind_days_before remind_at repeat reminded_at repeat_scheduled_at
-                             inserted_at)a
+                             completed_at remind_days_before remind_at repeat repeat_anchor_day
+                             reminded_at repeat_scheduled_at inserted_at)a
 
   # Returns marked filed. No author, for the same reason as tasks.
   @compliance_filing_fields ~w(id type period_key filed_on arn note inserted_at)a
@@ -436,11 +445,10 @@ defmodule QuantumBilling.Backup do
             |> Enum.flat_map(fn
               {entry, index} when is_map(entry) ->
                 Enum.flat_map(fields, fn field ->
-                  value = entry[Atom.to_string(field)]
-
-                  if valid_restore_field?(schema, field, value),
-                    do: [],
-                    else: ["#{name}[#{index}].#{field}: invalid type"]
+                  case restore_field_error(schema, field, entry[Atom.to_string(field)]) do
+                    nil -> []
+                    error -> ["#{name}[#{index}].#{field}: #{error}"]
+                  end
                 end)
 
               {_entry, index} ->
@@ -455,6 +463,20 @@ defmodule QuantumBilling.Backup do
     end)
     |> Kernel.++(reference_diagnostics(data))
     |> Enum.take(50)
+  end
+
+  # The database only accepts a day of the month here, so say so in the
+  # preview rather than letting the restore fail on the check constraint.
+  defp restore_field_error(ComplianceTask, :repeat_anchor_day, value) when not is_nil(value) do
+    case Ecto.Type.cast(:integer, value) do
+      {:ok, day} when day in 1..31 -> nil
+      {:ok, _day} -> "must be a day of the month, 1 to 31"
+      :error -> "invalid type"
+    end
+  end
+
+  defp restore_field_error(schema, field, value) do
+    if valid_restore_field?(schema, field, value), do: nil, else: "invalid type"
   end
 
   defp valid_restore_field?(_schema, _field, nil), do: true
@@ -871,6 +893,7 @@ defmodule QuantumBilling.Backup do
   defp fill_legacy_defaults(CreditNote, %{note_date: nil} = row),
     do: %{row | note_date: QuantumBilling.Compliance.local_date()}
 
+ feat/120-recurring-reverse-charge
   defp fill_legacy_defaults(RecurringProfile, row) do
     row =
       if is_nil(row.billing_day) and match?(%Date{}, row.next_run_date),
@@ -879,6 +902,26 @@ defmodule QuantumBilling.Backup do
 
     if is_nil(row.reverse_charge), do: %{row | reverse_charge: false}, else: row
   end
+
+  # Older backups do not contain failure tracking. Treat those profiles as
+  # manual pauses, while preserving the existing billing-day fallback.
+  defp fill_legacy_defaults(RecurringProfile, row) do
+    row = %{row | consecutive_failures: row.consecutive_failures || 0}
+
+    case row do
+      %{billing_day: nil, next_run_date: %Date{day: day}} -> %{row | billing_day: day}
+      _ -> row
+    end
+  end
+
+  # Older backups predate the recurrence anchor. Their original due date is
+  # the best available source for the intended day of month.
+  defp fill_legacy_defaults(
+         ComplianceTask,
+         %{repeat_anchor_day: nil, due_date: %Date{day: day}} = row
+       ),
+       do: %{row | repeat_anchor_day: day}
+
 
   defp fill_legacy_defaults(_schema, row), do: row
 
@@ -909,7 +952,7 @@ defmodule QuantumBilling.Backup do
       end
 
     organization
-    |> Ecto.Changeset.change(changes)
+    |> Ecto.Changeset.change(raise_audit_retention(changes))
     |> Repo.insert_or_update()
     |> case do
       {:ok, _organization} ->
@@ -922,6 +965,14 @@ defmodule QuantumBilling.Backup do
 
   defp restore_organization!(_other),
     do: Repo.rollback("Settings in the backup are not an object.")
+
+  # Settings → Security does not accept less than a year, so a shorter period
+  # restored as is would stop that form from saving.
+  defp raise_audit_retention(%{audit_retention_days: days} = changes)
+       when is_nil(days) or days < @min_audit_retention_days,
+       do: %{changes | audit_retention_days: @min_audit_retention_days}
+
+  defp raise_audit_retention(changes), do: changes
 
   # A backup from before ZATCA Phase 1 has no VAT country on its invoices, so a
   # restored Saudi invoice would lose its QR code. Its VAT invoices take the

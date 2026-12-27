@@ -7,7 +7,9 @@ defmodule QuantumBilling.WebhooksOutgoingTest do
   use QuantumBilling.DataCase, async: false
 
   import QuantumBilling.AccountsFixtures
+  import QuantumBilling.ApiFixtures
 
+  alias QuantumBilling.{Clients, CreditNotes, EWayBills, Invoices}
   alias QuantumBilling.Webhooks
   alias QuantumBilling.Webhooks.{Delivery, Endpoint}
   alias QuantumBilling.Workers.{WebhookDeliveryWorker, WebhookDispatchWorker}
@@ -460,6 +462,14 @@ defmodule QuantumBilling.WebhooksOutgoingTest do
       Repo.all(from d in Delivery, order_by: d.id, select: d.event_type)
     end
 
+    # `{type, object, id}` for each delivery, read from the body that was sent.
+    defp published do
+      for body <- Repo.all(from d in Delivery, order_by: d.id, select: d.body) do
+        %{"type" => type, "data" => %{"object" => object, "id" => id}} = Jason.decode!(body)
+        {type, object, id}
+      end
+    end
+
     test "invoices: created and updated" do
       {:ok, client} =
         QuantumBilling.Clients.create_client(%{
@@ -509,6 +519,148 @@ defmodule QuantumBilling.WebhooksOutgoingTest do
       assert quotation_types == ~w(quotation.created quotation.updated quotation.sent
                                    quotation.accepted quotation.converted quotation.created
                                    quotation.declined)
+    end
+
+    test "invoices: binned, restored and deleted" do
+      invoice = invoice_fixture()
+
+      {:ok, binned} = Invoices.delete_invoice(invoice)
+      {:ok, _} = Invoices.delete_invoice(binned)
+      assert published_types() == ["invoice.binned"]
+
+      {:ok, restored} = Invoices.restore_invoice(binned)
+      {:ok, _} = Invoices.restore_invoice(restored)
+
+      assert published_types() == ["invoice.binned", "invoice.restored"]
+
+      {:ok, binned_again} = Invoices.delete_invoice(restored)
+      {:ok, _} = Invoices.purge_invoice(binned_again)
+
+      assert published_types() ==
+               ["invoice.binned", "invoice.restored", "invoice.binned", "invoice.deleted"]
+    end
+
+    test "purging an invoice also sends e_way_bill.deleted for each of its bills" do
+      invoice = invoice_fixture()
+      bill = e_way_bill_fixture(invoice)
+
+      {:ok, binned} = Invoices.delete_invoice(invoice)
+      {:ok, _} = Invoices.purge_invoice(binned)
+
+      assert published_types() == [
+               "e_way_bill.generated",
+               "invoice.binned",
+               "invoice.deleted",
+               "e_way_bill.deleted"
+             ]
+
+      # The payloads name the records, not just the event: each `*.deleted`
+      # carries the id of the row that went.
+      assert Enum.take(published(), -2) == [
+               {"invoice.deleted", "invoice", invoice.id},
+               {"e_way_bill.deleted", "e_way_bill", bill.id}
+             ]
+
+      refute Repo.get(QuantumBilling.EWayBills.EWayBill, bill.id)
+    end
+
+    test "clients: binned, restored and deleted" do
+      client = client_fixture()
+
+      {:ok, binned} = Clients.delete_client(client)
+      {:ok, _} = Clients.delete_client(binned)
+      assert published_types() == ["client.created", "client.binned"]
+
+      {:ok, restored} = Clients.restore_client(binned)
+      {:ok, _} = Clients.restore_client(restored)
+
+      assert published_types() == ["client.created", "client.binned", "client.restored"]
+
+      {:ok, binned_again} = Clients.delete_client(restored)
+      {:ok, _} = Clients.purge_client(binned_again)
+
+      assert published_types() == [
+               "client.created",
+               "client.binned",
+               "client.restored",
+               "client.binned",
+               "client.deleted"
+             ]
+    end
+
+    test "e-way bills: binned, restored and deleted" do
+      invoice = invoice_fixture()
+      bill = e_way_bill_fixture(invoice)
+
+      {:ok, binned} = EWayBills.delete_e_way_bill(bill)
+      {:ok, _} = EWayBills.delete_e_way_bill(binned)
+      assert published_types() == ["e_way_bill.generated", "e_way_bill.binned"]
+
+      {:ok, restored} = EWayBills.restore_e_way_bill(binned)
+      {:ok, _} = EWayBills.restore_e_way_bill(restored)
+
+      assert published_types() == [
+               "e_way_bill.generated",
+               "e_way_bill.binned",
+               "e_way_bill.restored"
+             ]
+
+      {:ok, binned_again} = EWayBills.delete_e_way_bill(restored)
+      {:ok, _} = EWayBills.purge_e_way_bill(binned_again)
+
+      assert published_types() == [
+               "e_way_bill.generated",
+               "e_way_bill.binned",
+               "e_way_bill.restored",
+               "e_way_bill.binned",
+               "e_way_bill.deleted"
+             ]
+    end
+
+    test "failed actions send nothing" do
+      invoice = invoice_fixture()
+      bill = e_way_bill_fixture(invoice)
+      client = client_fixture()
+
+      assert {:error, :not_in_bin} = Invoices.purge_invoice(invoice)
+      assert {:error, :not_in_bin} = EWayBills.purge_e_way_bill(bill)
+      assert {:error, :not_in_bin} = Clients.purge_client(client)
+
+      assert published_types() == ["e_way_bill.generated", "client.created"]
+    end
+
+    test "refused restores and purges send nothing" do
+      registered = %{"client_type" => "Registered Business", "gstin" => "27AABCA1234A1Z5"}
+
+      # A binned client whose GSTIN another client has taken since.
+      {:ok, gstin_taken} = Clients.delete_client(client_fixture(registered))
+      client_fixture(registered)
+
+      # A binned client that a credit note was raised against.
+      in_use = client_fixture()
+      invoice = invoice_fixture(%{client_id: in_use.id, client_name: in_use.name})
+
+      {:ok, _note} =
+        CreditNotes.create_credit_note_for_invoice(invoice, %{
+          "note_type" => "Credit",
+          "reason" => "Returned",
+          "grand_total" => Decimal.new("180.00")
+        })
+
+      {:ok, in_use} = Clients.delete_client(in_use)
+
+      # A binned bill whose invoice has had another bill raised since.
+      billed = invoice_fixture()
+      {:ok, replaced} = EWayBills.delete_e_way_bill(e_way_bill_fixture(billed))
+      e_way_bill_fixture(billed)
+
+      sent = published_types()
+
+      assert {:error, :gstin_taken} = Clients.restore_client(gstin_taken)
+      assert {:error, :in_use} = Clients.purge_client(in_use)
+      assert {:error, :invoice_has_live_bill} = EWayBills.restore_e_way_bill(replaced)
+
+      assert published_types() == sent
     end
 
     test "every promised event type has a publisher" do

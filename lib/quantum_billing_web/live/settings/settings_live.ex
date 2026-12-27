@@ -2037,8 +2037,9 @@ defmodule QuantumBillingWeb.SettingsLive do
             field={f[:audit_retention_days]}
             label="Audit Log Retention (Days)"
             type="number"
-            min="7"
+            min="365"
             max="3650"
+            hint="Kept for at least one year (365 days), as DPDP Rules 2025 Rule 6 requires. You can keep them longer, up to 3,650 days."
           />
         </div>
 

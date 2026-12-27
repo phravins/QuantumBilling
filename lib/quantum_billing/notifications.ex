@@ -28,14 +28,21 @@ defmodule QuantumBilling.Notifications do
   def notify(attrs) do
     %Notification{}
     |> Notification.changeset(normalize(attrs))
-    |> Repo.insert()
+    |> Repo.insert(
+      on_conflict: :nothing,
+      conflict_target: {:unsafe_fragment, "(dedupe_key) WHERE dedupe_key IS NOT NULL"}
+    )
     |> case do
+      # A conflict on the partial dedupe_key index returns a struct with no id.
+      {:ok, %Notification{id: nil}} ->
+        {:ok, :duplicate}
+
       {:ok, notification} ->
         Events.broadcast(Events.notifications_topic(), {:notification_created, notification})
         {:ok, notification}
 
       {:error, changeset} ->
-        if duplicate?(changeset), do: {:ok, :duplicate}, else: {:error, changeset}
+        {:error, changeset}
     end
   end
 
@@ -146,13 +153,6 @@ defmodule QuantumBilling.Notifications do
   # Producers pass atom or string keys.
   defp normalize(attrs) when is_map(attrs) do
     Map.new(attrs, fn {key, value} -> {to_string(key), value} end)
-  end
-
-  defp duplicate?(%Ecto.Changeset{errors: errors}) do
-    Enum.any?(errors, fn
-      {:dedupe_key, {_message, meta}} -> Keyword.get(meta, :constraint) == :unique
-      _other_error -> false
-    end)
   end
 
   defp announce_read({:ok, _notification} = result, id) do

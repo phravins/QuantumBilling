@@ -79,6 +79,22 @@ defmodule QuantumBilling.Clients do
     |> put_outstanding()
   end
 
+  @doc """
+  The amount, in paise, by which `outstanding + invoice_total` passes `limit`.
+
+  Returns 0 when within the limit, or when the limit is nil or 0 (no limit).
+  """
+  def credit_limit_excess(outstanding, limit, invoice_total)
+      when is_integer(outstanding) and is_integer(invoice_total) do
+    if is_integer(limit) and limit > 0 do
+      max(outstanding + invoice_total - limit, 0)
+    else
+      0
+    end
+  end
+
+  def credit_limit_excess(_outstanding, _limit, _invoice_total), do: 0
+
   @doc "What `client` still owes in paise, computed from its invoices and notes."
   def outstanding(%Client{id: id}) do
     case Repo.one(Invoices.outstanding_by_client([id])) do
@@ -347,6 +363,9 @@ defmodule QuantumBilling.Clients do
     case event do
       :client_created -> Webhooks.publish("client.created", client.id)
       :client_updated -> Webhooks.publish("client.updated", client.id)
+      :client_binned -> Webhooks.publish("client.binned", client.id)
+      :client_restored -> Webhooks.publish("client.restored", client.id)
+      :client_purged -> Webhooks.publish("client.deleted", client.id)
       _other -> :ok
     end
 
@@ -362,27 +381,68 @@ defmodule QuantumBilling.Clients do
   """
   def delete_client(client, opts \\ [])
 
-  def delete_client(%Client{deleted_at: %DateTime{}} = client, _opts), do: {:ok, client}
-
   def delete_client(%Client{} = client, opts) do
-    client
-    |> Client.bin_changeset()
-    |> Repo.update()
-    |> audited(:bin_client, opts)
-    |> announce(:client_binned)
+    case Repo.transaction(fn ->
+           case Repo.one(from c in Client, where: c.id == ^client.id, lock: "FOR UPDATE") do
+             nil ->
+               Repo.rollback(:not_found)
+
+             %Client{deleted_at: %DateTime{}} = current ->
+               {:noop, current}
+
+             current ->
+               case current |> Client.bin_changeset() |> Repo.update() do
+                 {:ok, updated} -> {:transition, updated}
+                 {:error, changeset} -> Repo.rollback({:changeset, changeset})
+               end
+           end
+         end) do
+      {:ok, {:noop, current}} ->
+        {:ok, current}
+
+      {:ok, {:transition, updated}} ->
+        {:ok, updated} |> audited(:bin_client, opts) |> announce(:client_binned)
+
+      {:error, {:changeset, changeset}} ->
+        {:error, changeset}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
   end
 
   @doc "Restores a client. Returns `{:error, :gstin_taken}` if another now has its GSTIN."
-  def restore_client(%Client{} = client, opts \\ []) do
-    client
-    |> Client.restore_changeset()
-    |> Repo.update()
-    |> case do
-      {:error, %Ecto.Changeset{}} -> {:error, :gstin_taken}
-      result -> result
+  def restore_client(client, opts \\ [])
+
+  def restore_client(%Client{} = client, opts) do
+    case Repo.transaction(fn ->
+           case Repo.one(from c in Client, where: c.id == ^client.id, lock: "FOR UPDATE") do
+             nil ->
+               Repo.rollback(:not_found)
+
+             %Client{deleted_at: nil} = current ->
+               {:noop, current}
+
+             current ->
+               case current |> Client.restore_changeset() |> Repo.update() do
+                 {:ok, updated} -> {:transition, updated}
+                 {:error, %Ecto.Changeset{}} -> Repo.rollback(:gstin_taken)
+                 {:error, reason} -> Repo.rollback(reason)
+               end
+           end
+         end) do
+      {:ok, {:noop, current}} ->
+        {:ok, current}
+
+      {:ok, {:transition, updated}} ->
+        {:ok, updated} |> audited(:restore_client, opts) |> announce(:client_restored)
+
+      {:error, :gstin_taken} ->
+        {:error, :gstin_taken}
+
+      {:error, reason} ->
+        {:error, reason}
     end
-    |> audited(:restore_client, opts)
-    |> announce(:client_restored)
   end
 
   @doc """
@@ -395,13 +455,39 @@ defmodule QuantumBilling.Clients do
   def purge_client(%Client{deleted_at: nil}, _opts), do: {:error, :not_in_bin}
 
   def purge_client(%Client{} = client, opts) do
-    if in_use?(client) do
-      {:error, :in_use}
-    else
-      client
-      |> Repo.delete()
-      |> audited(:purge_client, opts)
-      |> announce(:client_purged)
+    case Repo.transaction(fn ->
+           case Repo.one(from c in Client, where: c.id == ^client.id, lock: "FOR UPDATE") do
+             nil ->
+               Repo.rollback(:not_found)
+
+             %Client{deleted_at: nil} ->
+               Repo.rollback(:not_in_bin)
+
+             locked ->
+               if in_use?(locked) do
+                 Repo.rollback(:in_use)
+               else
+                 case Repo.delete(locked) do
+                   {:ok, deleted} -> deleted
+                   {:error, changeset} -> Repo.rollback({:changeset, changeset})
+                 end
+               end
+           end
+         end) do
+      {:ok, deleted} ->
+        {:ok, deleted} |> audited(:purge_client, opts) |> announce(:client_purged)
+
+      {:error, :not_in_bin} ->
+        {:error, :not_in_bin}
+
+      {:error, :in_use} ->
+        {:error, :in_use}
+
+      {:error, {:changeset, changeset}} ->
+        {:error, changeset}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 

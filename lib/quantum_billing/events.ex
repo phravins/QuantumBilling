@@ -16,6 +16,7 @@ defmodule QuantumBilling.Events do
   """
 
   @pubsub QuantumBilling.PubSub
+  @deferred {__MODULE__, :deferred_broadcasts}
 
   @doc "Subscribes the calling process to `topic`."
   def subscribe(topic), do: Phoenix.PubSub.subscribe(@pubsub, topic)
@@ -24,8 +25,45 @@ defmodule QuantumBilling.Events do
   Publishes `message` to `topic`. Always `:ok`: a write never fails because of its notification.
   """
   def broadcast(topic, message) do
-    Phoenix.PubSub.broadcast(@pubsub, topic, message)
+    case Process.get(@deferred) do
+      queue when is_list(queue) ->
+        # Inside `defer/1`: send only after the transaction commits.
+        Process.put(@deferred, [{topic, message} | queue])
+
+      _not_deferred ->
+        Phoenix.PubSub.broadcast(@pubsub, topic, message)
+    end
+
     :ok
+  end
+
+  @doc """
+  Runs `fun` and holds its broadcasts until it returns `{:ok, _}`.
+
+  A rolled-back transaction or a raised exception drops the broadcasts, so a
+  LiveView never reloads before a commit or from a rolled-back write.
+  """
+  def defer(fun) when is_function(fun, 0) do
+    previous = Process.get(@deferred)
+    Process.put(@deferred, [])
+
+    try do
+      result = fun.()
+      queued = Process.get(@deferred, [])
+
+      if match?({:ok, _}, result) do
+        for {topic, message} <- Enum.reverse(queued) do
+          Phoenix.PubSub.broadcast(@pubsub, topic, message)
+        end
+      end
+
+      result
+    after
+      case previous do
+        nil -> Process.delete(@deferred)
+        queue -> Process.put(@deferred, queue)
+      end
+    end
   end
 
   @doc "Publishes to every process except the caller, which has already applied the change."

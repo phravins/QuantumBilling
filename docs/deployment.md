@@ -367,7 +367,7 @@ Cron is evaluated in UTC. The three business sweeps run every 15 minutes, and ea
 | Daily 02:00 UTC | Audit/delivery/webhook retention |
 | Weekly | Oban job-table reindexing |
 
-Oban leader election coordinates Cron across nodes. The pruner removes completed job history after seven days; Lifeline rescues jobs stuck executing after 30 minutes. Audit retention comes from settings, and email/webhook ledger retention is 90 days in the maintenance worker. See individual worker modules for retry/backoff and uniqueness rules.
+Oban leader election coordinates Cron across nodes. The pruner removes completed job history after seven days; Lifeline rescues jobs stuck executing after 30 minutes. Audit retention comes from settings with a 365-day floor, and email/webhook ledger retention is 365 days in the maintenance worker; read notifications keep 90 days. See individual worker modules for retry/backoff and uniqueness rules.
 
 Inspect state without dumping job arguments, which may contain identifiers or operational data:
 

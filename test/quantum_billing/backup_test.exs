@@ -401,6 +401,140 @@ defmodule QuantumBilling.BackupTest do
   end
 
   describe "restore_json/1" do
+    test "round-trips auto-paused recurring failures and retains the missed cycle on reactivation" do
+      client = client_fixture()
+      due_date = ~D[2026-12-01]
+      resume_date = ~D[2026-12-05]
+      failed_at = ~U[2026-12-03 09:30:00Z]
+
+      {:ok, profile} =
+        Recurring.create_profile(%{
+          title: "Retainer",
+          client_id: client.id,
+          next_run_date: due_date,
+          auto_send_email: false
+        })
+
+      profile =
+        profile
+        |> Ecto.Changeset.change(
+          status: "Paused",
+          consecutive_failures: 3,
+          last_failed_at: failed_at,
+          last_failure_reason: "Invoice validation failed"
+        )
+        |> Repo.update!()
+
+      assert QuantumBilling.Recurring.RecurringProfile.auto_paused?(profile)
+
+      json = Backup.export_json()
+      [%{"id" => exported_id} = exported] = Jason.decode!(json)["recurring_profiles"]
+      assert exported_id == profile.id
+      assert exported["consecutive_failures"] == 3
+      assert {:ok, ^failed_at, _offset} = DateTime.from_iso8601(exported["last_failed_at"])
+      assert exported["last_failure_reason"] == "Invoice validation failed"
+
+      assert {:ok, %{recurring_profiles: 1}} = Backup.restore_json(json)
+      restored = Recurring.get_profile!(profile.id)
+
+      assert restored.status == "Paused"
+      assert restored.consecutive_failures == 3
+      assert restored.last_failed_at == failed_at
+      assert restored.last_failure_reason == "Invoice validation failed"
+      assert restored.next_run_date == due_date
+      assert QuantumBilling.Recurring.RecurringProfile.auto_paused?(restored)
+
+      assert {:ok, resumed} =
+               Recurring.update_profile(restored, %{status: "Active"}, resume_date)
+
+      assert resumed.status == "Active"
+      assert resumed.next_run_date == due_date
+      assert resumed.consecutive_failures == 0
+      assert resumed.last_failed_at == nil
+      assert resumed.last_failure_reason == nil
+    end
+
+    test "round-trips manual pauses without turning them into circuit breaker pauses" do
+      client = client_fixture()
+
+      {:ok, profile} =
+        Recurring.create_profile(%{
+          title: "Manually paused",
+          client_id: client.id,
+          next_run_date: ~D[2026-12-01],
+          status: "Paused",
+          auto_send_email: false
+        })
+
+      assert {:ok, %{recurring_profiles: 1}} = Backup.restore_json(Backup.export_json())
+      restored = Recurring.get_profile!(profile.id)
+
+      refute QuantumBilling.Recurring.RecurringProfile.auto_paused?(restored)
+      assert restored.consecutive_failures == 0
+      assert restored.last_failed_at == nil
+      assert restored.last_failure_reason == nil
+
+      assert {:ok, resumed} =
+               Recurring.update_profile(restored, %{status: "Active"}, ~D[2026-12-05])
+
+      assert resumed.next_run_date == ~D[2027-01-01]
+    end
+
+    test "legacy backups without failure fields still restore with manual-pause defaults" do
+      client = client_fixture()
+
+      {:ok, profile} =
+        Recurring.create_profile(%{
+          title: "Legacy paused",
+          client_id: client.id,
+          next_run_date: ~D[2026-12-01],
+          status: "Paused",
+          auto_send_email: false
+        })
+
+      legacy =
+        Backup.export_json()
+        |> Jason.decode!()
+        |> Map.update!("recurring_profiles", fn rows ->
+          Enum.map(
+            rows,
+            &Map.drop(&1, ~w(consecutive_failures last_failed_at last_failure_reason))
+          )
+        end)
+        |> Jason.encode!()
+
+      assert {:ok, %{recurring_profiles: 1}} = Backup.restore_json(legacy)
+      restored = Recurring.get_profile!(profile.id)
+
+      assert restored.consecutive_failures == 0
+      assert restored.last_failed_at == nil
+      assert restored.last_failure_reason == nil
+      refute QuantumBilling.Recurring.RecurringProfile.auto_paused?(restored)
+    end
+
+    test "a malformed failure counter is rejected before restoring the backup" do
+      client = client_fixture()
+
+      {:ok, profile} =
+        Recurring.create_profile(%{
+          title: "Check type",
+          client_id: client.id,
+          next_run_date: ~D[2026-12-01]
+        })
+
+      invalid =
+        Backup.export_json()
+        |> Jason.decode!()
+        |> Map.update!("recurring_profiles", fn rows ->
+          Enum.map(rows, &Map.put(&1, "consecutive_failures", "not-a-number"))
+        end)
+        |> Jason.encode!()
+
+      assert {:error, message} = Backup.restore_json(invalid)
+      assert message =~ "recurring_profiles[1].consecutive_failures"
+      assert Recurring.get_profile!(profile.id).status == "Active"
+    end
+
     test "preserves the intended recurring billing day and fills it for older backups" do
       client = client_fixture()
 
@@ -409,7 +543,19 @@ defmodule QuantumBilling.BackupTest do
           title: "Monthly retainer",
           client_id: client.id,
           next_run_date: ~D[2026-01-31],
-          auto_send_email: false
+          auto_send_email: false,
+          items_json:
+            Jason.encode!([
+              %{
+                "description" => "Monthly retainer",
+                "hsn_sac" => "998314",
+                "quantity" => 1,
+                "unit" => "Nos",
+                "rate" => 1_000,
+                "tax_rate" => 18,
+                "position" => 1
+              }
+            ])
         })
 
       assert {:ok, _invoice} = Recurring.process_profile(profile, ~D[2026-01-31])
@@ -633,6 +779,17 @@ defmodule QuantumBilling.BackupTest do
       assert Settings.get_organization().tax_regime == "vat"
     end
 
+    test "keeps security logs for at least a year when the backup kept them for less" do
+      data = Jason.decode!(Backup.export_json())
+
+      for {in_backup, restored} <- [{90, 365}, {nil, 365}, {730, 730}] do
+        data = Map.put(data, "organization", %{"audit_retention_days" => in_backup})
+
+        assert {:ok, _counts} = Backup.restore_json(Jason.encode!(data))
+        assert Settings.get_organization().audit_retention_days == restored
+      end
+    end
+
     test "brings back compliance tasks, without saying who made them" do
       user = QuantumBilling.AccountsFixtures.user_fixture()
 
@@ -645,6 +802,7 @@ defmodule QuantumBilling.BackupTest do
           due_date: ~D[2026-11-20],
           remind_days_before: 3,
           repeat: "monthly",
+          repeat_anchor_day: 31,
           repeat_scheduled_at: ~U[2026-11-20 00:00:00Z],
           created_by_id: user.id
         })
@@ -660,7 +818,17 @@ defmodule QuantumBilling.BackupTest do
       assert restored.kind == "reminder"
       assert restored.remind_days_before == 3
       assert restored.repeat_scheduled_at == task.repeat_scheduled_at
+      assert restored.repeat_anchor_day == 31
       assert restored.created_by_id == nil
+
+      legacy_json =
+        json
+        |> Jason.decode!()
+        |> update_in(["compliance_tasks", Access.all()], &Map.delete(&1, "repeat_anchor_day"))
+        |> Jason.encode!()
+
+      assert {:ok, %{compliance_tasks: 1}} = Backup.restore_json(legacy_json)
+      assert Repo.get!(Task, task.id).repeat_anchor_day == 20
     end
 
     test "brings back returns marked filed, without saying who marked them" do
@@ -1104,6 +1272,33 @@ defmodule QuantumBilling.BackupTest do
       assert {:error, {:invalid_backup, diagnostics}} = Backup.preview_json(Jason.encode!(bad))
       assert Enum.any?(diagnostics, &String.contains?(&1, "clients[1].credit_limit"))
       assert Clients.get_client(client.id)
+    end
+
+    test "names a reminder repeat day outside 1 to 31 before restoring anything" do
+      task =
+        Repo.insert!(%Task{
+          title: "Pay rent",
+          category: "other",
+          kind: "reminder",
+          due_date: ~D[2027-01-31],
+          remind_days_before: 1,
+          repeat: "monthly",
+          repeat_anchor_day: 31
+        })
+
+      bad =
+        Backup.export_json()
+        |> Jason.decode!()
+        |> put_in(["compliance_tasks", Access.at(0), "repeat_anchor_day"], 32)
+        |> Jason.encode!()
+
+      assert {:error, {:invalid_backup, diagnostics}} = Backup.preview_json(bad)
+
+      assert "compliance_tasks[1].repeat_anchor_day: must be a day of the month, 1 to 31" in diagnostics
+
+      assert {:error, message} = Backup.restore_json(bad)
+      assert message =~ "repeat_anchor_day"
+      assert Repo.get!(Task, task.id).repeat_anchor_day == 31
     end
 
     test "confirmation is bound to the exact bytes" do

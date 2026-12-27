@@ -72,6 +72,8 @@ defmodule QuantumBilling.Audit.Catalog do
      :info},
     {"recurring_profile_circuit_broken", "Recurring profile auto-paused (circuit breaker)",
      "Recurring", "hero-exclamation-triangle", :danger},
+    {"recurring_profile_billing_skipped", "Skipped recurring billing run", "Recurring",
+     "hero-exclamation-triangle", :danger},
     {"recurring_profile_resumed", "Resumed recurring profile", "Recurring", "hero-play-circle",
      :info},
     {"bin_recurring_profile", "Moved recurring profile to the Bin", "Recurring", "hero-trash",
