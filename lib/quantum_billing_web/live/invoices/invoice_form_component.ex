@@ -446,7 +446,54 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
       Quotations.conversion_total_change(socket.assigns.from_quotation, invoice)
     )
     |> assign(:intra_state?, Invoice.intra_state?(changeset))
+    |> assign(:credit_limit_warning, credit_limit_warning(socket, invoice))
   end
+
+  # A warning, not an error: the invoice can still be saved. While editing, the
+  # invoice's stored share of the outstanding is swapped for its share after the
+  # edit, by the same rule, so it is not counted twice. A paid, cancelled or
+  # binned invoice adds only what it would still be owed, usually nothing, and
+  # an invoice that adds nothing raises no warning.
+  defp credit_limit_warning(socket, invoice) do
+    stored = socket.assigns.invoice
+    client = invoice.client_id && Clients.get_client(invoice.client_id)
+
+    case client do
+      %Clients.Client{credit_limit: limit} = client when is_integer(limit) and limit > 0 ->
+        outstanding = Clients.outstanding(client)
+
+        own =
+          if stored.id && stored.client_id == client.id,
+            do: own_invoice_outstanding(stored),
+            else: 0
+
+        base = max(outstanding - own, 0)
+        adds = own_invoice_outstanding(%{stored | grand_total: invoice.grand_total || 0})
+
+        if adds > 0 and Clients.credit_limit_excess(base, limit, adds) > 0 do
+          %{
+            client_name: client.name,
+            resulting_outstanding: base + adds,
+            limit: limit,
+            currency: invoice.currency || socket.assigns.currency
+          }
+        end
+
+      _no_limit ->
+        nil
+    end
+  end
+
+  # The part of the client's outstanding this invoice contributes, by the rule
+  # Invoices.outstanding_by_client sums.
+  defp own_invoice_outstanding(%Invoice{deleted_at: %DateTime{}}), do: 0
+  defp own_invoice_outstanding(%Invoice{status: "Cancelled"}), do: 0
+
+  defp own_invoice_outstanding(%Invoice{status: "Paid"} = invoice) do
+    max((invoice.grand_total || 0) - (invoice.settled_amount || invoice.grand_total || 0), 0)
+  end
+
+  defp own_invoice_outstanding(%Invoice{grand_total: total}), do: total || 0
 
   # A named term implies the due date; "Custom" leaves whatever is in the box.
   # Only when the term or the invoice date moved: a due date set by hand (the
@@ -703,6 +750,40 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
                 target={@myself}
               />
             </.panel_section>
+
+            <div
+              :if={@credit_limit_warning}
+              id="credit-limit-warning"
+              role="status"
+              aria-live="polite"
+              class="mx-2 mt-3 flex gap-3 rounded-box border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200"
+            >
+              <.icon
+                name="hero-exclamation-triangle"
+                class="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400"
+              />
+              <p>
+                This invoice takes {@credit_limit_warning.client_name} to
+                <strong>
+                  {Format.money(
+                    @credit_limit_warning.resulting_outstanding,
+                    @credit_limit_warning.currency,
+                    decimals: 2,
+                    space: true
+                  )}
+                </strong>
+                outstanding, over their
+                <strong>
+                  {Format.money(
+                    @credit_limit_warning.limit,
+                    @credit_limit_warning.currency,
+                    decimals: 2,
+                    space: true
+                  )}
+                </strong>
+                credit limit.
+              </p>
+            </div>
 
             <.panel_section id="invoice-section-notes" title="Notes" icon="hero-pencil-square">
               <.field

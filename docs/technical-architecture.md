@@ -204,7 +204,7 @@ Oban stores work in PostgreSQL. Queue concurrency is configured in [`config/conf
 | `EmailWorker` | `mailers` / 5 | Reads a queued delivery, builds an invoice/e-way document and records delivery attempts. Permanently invalid/missing documents are discarded. |
 | `RecurringInvoiceWorker` | `recurring` / 3 | A sweep queues due profiles; per-profile jobs create invoices. Active jobs are unique for an hour. |
 | `WebhookDispatchWorker` | `webhooks` / 6 | Posts outgoing business events with a 10-second receive timeout, validates destination, disables redirects and retries temporary failures. |
-| `AuditPruneWorker` | `maintenance` / 3 | Deletes audit and operational ledger records in batches of 5,000. Audit retention uses settings; mail/webhook/read-notification retention is 90 days. |
+| `AuditPruneWorker` | `maintenance` / 3 | Deletes audit and operational ledger records in batches of 5,000. Audit retention uses settings with a 365-day floor; mail and webhook ledgers keep 365 days, and read notifications keep 90 days. |
 | `ComplianceReminderWorker` | `maintenance` / 3 | Creates deduplicated deadline notifications using the enabled flag and lead-day setting. |
 | `UploadSweepWorker` | `maintenance` / 3 | Deletes uploaded images that no business uses: not a logo, a recorded design asset, or an image in a template, invoice or quotation design. It reads every business, archived ones included, before deleting anything, and keeps files written in the last 24 hours. |
 

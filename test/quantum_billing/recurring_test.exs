@@ -42,13 +42,27 @@ defmodule QuantumBilling.RecurringTest do
     client = create_client()
     today = Date.utc_today()
 
+    items =
+      Jason.encode!([
+        %{
+          "description" => "Software Subscription",
+          "hsn_sac" => "998314",
+          "quantity" => 1,
+          "unit" => "Nos",
+          "rate" => 1_000,
+          "tax_rate" => 18,
+          "position" => 1
+        }
+      ])
+
     {:ok, profile} =
       Recurring.create_profile(%{
         title: "Software Subscription",
         frequency: "Monthly",
         next_run_date: today,
         client_id: client.id,
-        auto_send_email: false
+        auto_send_email: false,
+        items_json: items
       })
 
     assert [{:ok, invoice}] = Recurring.process_due_profiles()

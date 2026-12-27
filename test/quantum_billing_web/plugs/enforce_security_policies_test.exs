@@ -123,12 +123,12 @@ defmodule QuantumBillingWeb.Plugs.EnforceSecurityPoliciesTest do
       {:ok, _organization} =
         Settings.update_section(
           org,
-          %{session_timeout_minutes: 30, audit_retention_days: 90},
+          %{session_timeout_minutes: 30, audit_retention_days: 365},
           :security
         )
 
       assert QuantumBilling.InstallationSettings.get().session_timeout_minutes == 30
-      assert Settings.get_organization().audit_retention_days == 90
+      assert Settings.get_organization().audit_retention_days == 365
 
       assert Settings.with_installation_rules(Settings.get_organization()).session_timeout_minutes ==
                30

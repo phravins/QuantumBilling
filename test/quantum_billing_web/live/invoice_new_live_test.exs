@@ -5,6 +5,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
 
   alias QuantumBilling.Clients
   alias QuantumBilling.Invoices
+  alias QuantumBilling.Payments
   alias QuantumBilling.Settings
 
   setup :register_and_log_in_user
@@ -1002,6 +1003,157 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
 
       assert html =~ "2024-07-01"
       refute html =~ "2024-06-12"
+    end
+  end
+
+  describe "credit limit warning" do
+    defp credit_client(limit) do
+      {:ok, client} =
+        Clients.create_client(%{
+          "client_type" => "Registered Business",
+          "name" => "Acme Traders",
+          "gstin" => "27AAACP8542D1ZS",
+          "phone" => "9876543210",
+          "credit_limit" => limit,
+          "billing_line1" => "1 Road",
+          "billing_city" => "Mumbai",
+          "billing_state" => "Maharashtra (27)",
+          "billing_pin" => "400001"
+        })
+
+      client
+    end
+
+    defp params_for(client, rate) do
+      valid_params(%{
+        "client_id" => to_string(client.id),
+        "client_name" => "Acme Traders",
+        "items" => %{
+          "0" => %{
+            "description" => "Services",
+            "hsn_sac" => "998313",
+            "quantity" => "1",
+            "unit" => "Nos",
+            "rate" => rate,
+            "tax_rate" => "18",
+            "position" => "0"
+          }
+        }
+      })
+    end
+
+    test "shows the warning when the invoice passes the limit", %{conn: conn} do
+      client = credit_client("50000")
+      {:ok, view, _html} = live(conn, ~p"/invoices/new")
+
+      html =
+        render_change(element(view, "#invoice-form"), %{
+          "invoice" => params_for(client, "50000")
+        })
+
+      assert has_element?(view, "#credit-limit-warning")
+      assert html =~ "This invoice takes Acme Traders to"
+      assert html =~ "59,000.00"
+      assert html =~ "50,000.00"
+    end
+
+    test "shows no warning when the client has no credit limit", %{conn: conn} do
+      client = credit_client("0")
+      {:ok, view, _html} = live(conn, ~p"/invoices/new")
+
+      render_change(element(view, "#invoice-form"), %{
+        "invoice" => params_for(client, "50000")
+      })
+
+      refute has_element?(view, "#credit-limit-warning")
+    end
+
+    test "updates live as items change", %{conn: conn} do
+      client = credit_client("50000")
+      {:ok, view, _html} = live(conn, ~p"/invoices/new")
+
+      render_change(element(view, "#invoice-form"), %{
+        "invoice" => params_for(client, "1000")
+      })
+
+      refute has_element?(view, "#credit-limit-warning")
+
+      render_change(element(view, "#invoice-form"), %{
+        "invoice" => params_for(client, "50000")
+      })
+
+      assert has_element?(view, "#credit-limit-warning")
+
+      render_change(element(view, "#invoice-form"), %{
+        "invoice" => params_for(client, "1000")
+      })
+
+      refute has_element?(view, "#credit-limit-warning")
+    end
+
+    test "still saves while the warning is shown", %{conn: conn} do
+      client = credit_client("50000")
+      {:ok, view, _html} = live(conn, ~p"/invoices/new")
+      params = params_for(client, "50000")
+
+      view
+      |> form("#invoice-form", %{"invoice" => params})
+      |> render_change()
+
+      assert has_element?(view, "#credit-limit-warning")
+
+      view |> form("#invoice-form", %{"invoice" => params}) |> render_submit()
+
+      assert [invoice] = Invoices.list_invoices()
+      assert invoice.amount == 5_900_000
+    end
+
+    test "editing an invoice does not count its own total twice", %{conn: conn} do
+      client = credit_client("100000")
+      {:ok, invoice} = Invoices.create_invoice(params_for(client, "50000"))
+
+      {:ok, view, _html} = live(conn, ~p"/invoices/#{invoice.id}/edit")
+      refute has_element?(view, "#credit-limit-warning")
+
+      # Another unpaid invoice now shares the limit: the edited invoice adds
+      # its own new total once, not its old total as well.
+      {:ok, _other} = Invoices.create_invoice(params_for(client, "50000"))
+      {:ok, view, html} = live(conn, ~p"/invoices/#{invoice.id}/edit")
+
+      assert has_element?(view, "#credit-limit-warning")
+      assert html =~ "1,18,000.00"
+      assert html =~ "1,00,000.00"
+    end
+
+    test "a paid invoice opened for editing adds nothing to the outstanding", %{conn: conn} do
+      client = credit_client("100000")
+      {:ok, paid} = Invoices.create_invoice(params_for(client, "50000"))
+      {:ok, _unpaid} = Invoices.create_invoice(params_for(client, "50000"))
+      assert {:ok, _} = Payments.record_payment(paid, "NEFT-41", paid.grand_total)
+
+      {:ok, view, _html} = live(conn, ~p"/invoices/#{paid.id}/edit")
+      refute has_element?(view, "#credit-limit-warning")
+
+      # The client is now over the limit, but not because of the paid invoice.
+      {:ok, _unpaid} = Invoices.create_invoice(params_for(client, "50000"))
+      {:ok, view, _html} = live(conn, ~p"/invoices/#{paid.id}/edit")
+      refute has_element?(view, "#credit-limit-warning")
+    end
+
+    test "a paid invoice raised above what was paid adds only the difference", %{conn: conn} do
+      client = credit_client("100000")
+      {:ok, paid} = Invoices.create_invoice(params_for(client, "50000"))
+      {:ok, _unpaid} = Invoices.create_invoice(params_for(client, "50000"))
+      assert {:ok, _} = Payments.record_payment(paid, "NEFT-41", paid.grand_total)
+
+      {:ok, view, _html} = live(conn, ~p"/invoices/#{paid.id}/edit")
+
+      render_change(element(view, "#invoice-form"), %{
+        "invoice" => params_for(client, "100000")
+      })
+
+      # 59,000 owed on the other invoice, plus 59,000 above the 59,000 paid.
+      assert view |> element("#credit-limit-warning") |> render() =~ "1,18,000.00"
     end
   end
 end

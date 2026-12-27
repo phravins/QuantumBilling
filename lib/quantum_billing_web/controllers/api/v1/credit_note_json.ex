@@ -9,20 +9,29 @@ defmodule QuantumBillingWeb.API.V1.CreditNoteJSON do
   """
 
   alias QuantumBilling.CreditNotes.CreditNote
+  alias QuantumBilling.CustomFields
 
   @fields ~w(id number date type reason status currency currency_exponent amounts invoice
-             client_id created_at updated_at)a
+             client_id custom_fields created_at updated_at)a
 
   @doc "The fields of a note, for the test that pins them."
   def fields, do: @fields
 
   def index(%{page: page}) do
-    %{data: Enum.map(page.rows, &note/1), meta: QuantumBillingWeb.API.Pagination.meta(page)}
+    definitions = CustomFields.api_definitions("credit_note")
+
+    %{
+      data: Enum.map(page.rows, &note(&1, definitions)),
+      meta: QuantumBillingWeb.API.Pagination.meta(page)
+    }
   end
 
-  def show(%{note: note}), do: %{data: note(note)}
+  def show(%{note: note}) do
+    definitions = CustomFields.api_definitions("credit_note")
+    %{data: note(note, definitions)}
+  end
 
-  defp note(%CreditNote{} = note) do
+  defp note(%CreditNote{} = note, definitions) do
     currency = currency(note.invoice)
 
     %{
@@ -43,6 +52,7 @@ defmodule QuantumBillingWeb.API.V1.CreditNoteJSON do
       },
       invoice: invoice(note.invoice),
       client_id: note.client_id,
+      custom_fields: CustomFields.visible_values(note.custom_fields, definitions),
       created_at: note.inserted_at,
       updated_at: note.updated_at
     }

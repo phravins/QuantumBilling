@@ -23,6 +23,7 @@ defmodule QuantumBilling.SecurityAlerts do
   alias QuantumBilling.SecurityAlerts.SignIn
 
   @known_address_days 180
+  @sign_in_retention_days 365
   @export_burst 30
   @export_window_seconds 3_600
   # One notice an hour per account per kind is enough to be noticed without
@@ -35,12 +36,14 @@ defmodule QuantumBilling.SecurityAlerts do
   Records a sign-in, alerting the account holder when it comes from an address not used recently.
   """
   def signed_in(%User{} = user, ip, user_agent, method) when is_binary(ip) do
-    cutoff = DateTime.add(DateTime.utc_now(:second), -@known_address_days * 86_400, :second)
+    now = DateTime.utc_now(:second)
+    known_cutoff = DateTime.add(now, -@known_address_days * 86_400, :second)
+    retention_cutoff = DateTime.add(now, -@sign_in_retention_days * 86_400, :second)
 
     history =
       Repo.one(
         from s in SignIn,
-          where: s.user_id == ^user.id and s.inserted_at > ^cutoff,
+          where: s.user_id == ^user.id and s.inserted_at > ^known_cutoff,
           select: %{
             any: count(s.id),
             here: filter(count(s.id), s.ip_address == ^ip)
@@ -54,7 +57,12 @@ defmodule QuantumBilling.SecurityAlerts do
       method: to_string(method)
     })
 
-    Repo.delete_all(from s in SignIn, where: s.user_id == ^user.id and s.inserted_at <= ^cutoff)
+    # The known-address window for alerts is 180 days; the records themselves
+    # are kept for one year.
+    Repo.delete_all(
+      from s in SignIn,
+        where: s.user_id == ^user.id and s.inserted_at <= ^retention_cutoff
+    )
 
     if history.any > 0 and history.here == 0 do
       Logger.warning("[security] new sign-in address user=#{user.id} ip=#{ip}")

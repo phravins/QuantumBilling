@@ -429,4 +429,18 @@ defmodule QuantumBilling.ClientsTest do
       assert Clients.get_client_by_name("Acme Traders").id == first.id
     end
   end
+
+  describe "credit_limit_excess/3" do
+    test "is zero under or exactly at the limit, and the amount over it" do
+      assert Clients.credit_limit_excess(2_000, 10_000, 3_000) == 0
+      assert Clients.credit_limit_excess(7_000, 10_000, 3_000) == 0
+      assert Clients.credit_limit_excess(7_000, 10_000, 3_001) == 1
+    end
+
+    test "is zero when the client has no limit" do
+      assert Clients.credit_limit_excess(2_000, nil, 3_000) == 0
+      assert Clients.credit_limit_excess(2_000, 0, 3_000) == 0
+      assert Clients.credit_limit_excess(2_000, -5, 3_000) == 0
+    end
+  end
 end
