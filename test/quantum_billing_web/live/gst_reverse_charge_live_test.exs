@@ -19,7 +19,7 @@ defmodule QuantumBillingWeb.GSTReverseChargeLiveTest do
         Settings.get_organization(),
         %{
           "company_name" => "Acme Legal Services LLP",
-          "gstin" => "27AABCA1234A1Z5",
+          "gstin" => "27AABCA1234A1ZJ",
           "pan" => "AABCA1234A",
           "state" => "Maharashtra (27)",
           "address" => "221B Example Street, Mumbai"
@@ -36,7 +36,7 @@ defmodule QuantumBillingWeb.GSTReverseChargeLiveTest do
         "invoice_date" => "2026-04-18",
         "place_of_supply" => "Karnataka (29)",
         "client_name" => "Northwind Traders",
-        "client_gstin" => "29AAACN1234B1Z2",
+        "client_gstin" => "29AAACN1234B1Z1",
         "client_state" => "Karnataka (29)",
         "reverse_charge" => "true",
         "items" => %{

@@ -18,7 +18,7 @@ defmodule QuantumBillingWeb.ClientShowLiveTest do
       Clients.create_client(%{
         "client_type" => "Registered Business",
         "name" => "Acme Traders",
-        "gstin" => "27AABCA1234A1Z5",
+        "gstin" => "27AABCA1234A1ZJ",
         "pan" => "AABCA1234A",
         "email" => "billing@acme.in",
         "phone" => "9876543210",
@@ -78,7 +78,7 @@ defmodule QuantumBillingWeb.ClientShowLiveTest do
       {:ok, view, _html} = live(conn, ~p"/clients/#{client.id}")
 
       assert has_element?(view, "#client-name", "Acme Traders")
-      assert has_element?(view, "#client-identity", "27AABCA1234A1Z5")
+      assert has_element?(view, "#client-identity", "27AABCA1234A1ZJ")
       assert has_element?(view, "#client-identity", "AABCA1234A")
       assert has_element?(view, "#client-contact", "billing@acme.in")
       assert has_element?(view, "#client-contact", "+91 9876543210")

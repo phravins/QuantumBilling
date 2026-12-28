@@ -51,7 +51,7 @@ org_attrs = %{
   pincode: "400051",
   phone: "+91 9876543210",
   email: "billing@quantumbilling.in",
-  gstin: "27AABCU9603R1ZM",
+  gstin: "27AABCU9603R1ZN",
   pan: "AABCU9603R",
   state: "Maharashtra (27)",
   currency: "INR (₹) - Indian Rupee",

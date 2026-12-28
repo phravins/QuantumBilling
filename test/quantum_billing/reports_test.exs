@@ -58,7 +58,7 @@ defmodule QuantumBilling.ReportsTest do
       insert_invoice(%{
         invoice_number: "INV-001",
         invoice_date: ~D[2024-05-15],
-        client_gstin: "27AAACP8542D1ZS",
+        client_gstin: "27AAACP8542D1ZI",
         place_of_supply: "Maharashtra (27)",
         company_state: "Maharashtra (27)"
       })
@@ -67,7 +67,7 @@ defmodule QuantumBilling.ReportsTest do
       assert row.number == "INV-001"
       assert row.date == ~D[2024-05-15]
       assert row.client == "Acme Corp"
-      assert row.gstin == "27AAACP8542D1ZS"
+      assert row.gstin == "27AAACP8542D1ZI"
       assert row.tax_type == "CGST + SGST"
       assert row.taxable_value == 10_000
       assert row.cgst == 900
@@ -95,7 +95,7 @@ defmodule QuantumBilling.ReportsTest do
       insert_invoice(%{
         invoice_number: "INV-1",
         status: "Cancelled",
-        client_gstin: "27AAACA1234A1Z5"
+        client_gstin: "27AAACA1234A1ZK"
       })
 
       insert_invoice(%{invoice_number: "INV-2", client_name: "Globex Ltd"})

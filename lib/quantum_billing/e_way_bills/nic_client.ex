@@ -42,11 +42,11 @@ defmodule QuantumBilling.EWayBills.NICClient do
   def generate_ewb(%Invoice{} = invoice, params \\ %{}) do
     params = stringify(params)
 
-    client_gstin = invoice.client_gstin || "27AAAAA0000A1Z5"
-    company_gstin = invoice.company_gstin || "27BBBBB0000B1Z5"
+    client_gstin = invoice.client_gstin || "27AAAAA0000A1Z2"
+    company_gstin = invoice.company_gstin || "27BBBBB0000B1ZT"
 
     distance = integer(Map.get(params, "distance_km"), 250)
-    transporter_id = presence(Map.get(params, "transporter_id")) || "27AAACG1234A1ZP"
+    transporter_id = presence(Map.get(params, "transporter_id")) || "27AAACG1234A1ZE"
     transporter_name = presence(Map.get(params, "transporter_name")) || "Express Logistics India"
     mode = presence(Map.get(params, "mode_of_transport")) || "Road"
     vehicle_no = vehicle_number(params, mode)

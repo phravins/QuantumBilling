@@ -96,7 +96,7 @@ defmodule QuantumBilling.DocumentCounterTest do
                %{
                  "company_name" => "Example Supplies",
                  "state" => "Maharashtra (27)",
-                 "gstin" => "27AABCA1234A1Z5"
+                 "gstin" => "27AABCA1234A1ZJ"
                },
                :general
              )

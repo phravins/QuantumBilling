@@ -364,7 +364,7 @@ defmodule QuantumBillingWeb.EWayBillNewLive do
                   <.field
                     field={f[:from_gstin]}
                     label="From GSTIN"
-                    placeholder="27AABCA1234A1Z5"
+                    placeholder="27AABCA1234A1ZJ"
                     hint="15-character GSTIN of the consignor"
                   />
                   <.field
@@ -387,7 +387,7 @@ defmodule QuantumBillingWeb.EWayBillNewLive do
                   <.field
                     field={f[:to_gstin]}
                     label="To GSTIN"
-                    placeholder="27AAACP8542D1ZS"
+                    placeholder="27AAACP8542D1ZI"
                     hint="15-character GSTIN of the consignee"
                   />
                   <.field
@@ -463,7 +463,7 @@ defmodule QuantumBillingWeb.EWayBillNewLive do
                 <.field
                   field={f[:transporter_id]}
                   label="Transporter ID"
-                  placeholder="27ABCDE1234F1Z5"
+                  placeholder="27ABCDE1234F1Z0"
                 />
                 <.field
                   field={f[:vehicle_no]}

@@ -138,9 +138,9 @@ defmodule QuantumBilling.Clients.ImportTest do
 
     test "tidies GSTINs, amounts and payment terms" do
       built =
-        attrs(%{gstin: "33 aaaca1234a1z5", terms: "Net 30", balance: "₹1,25,000.50"})
+        attrs(%{gstin: "33 aaaca1234a1zr", terms: "Net 30", balance: "₹1,25,000.50"})
 
-      assert built["gstin"] == "33AAACA1234A1Z5"
+      assert built["gstin"] == "33AAACA1234A1ZR"
       assert built["payment_terms_days"] == "30"
       assert built["opening_balance"] == "125000.50"
       assert attrs(%{terms: "Due on receipt"})["payment_terms_days"] == "0"
@@ -148,7 +148,7 @@ defmodule QuantumBilling.Clients.ImportTest do
     end
 
     test "infers the client type from the GSTIN" do
-      assert attrs(%{gstin: "33AAACA1234A1Z5"})["client_type"] == "Registered Business"
+      assert attrs(%{gstin: "33AAACA1234A1ZR"})["client_type"] == "Registered Business"
       assert attrs(%{})["client_type"] == "Unregistered"
     end
 
@@ -299,7 +299,7 @@ defmodule QuantumBilling.Clients.ImportTest do
         Clients.create_client(%{
           "client_type" => "Registered Business",
           "name" => "Existing Co",
-          "gstin" => "33AAACA1234A1Z5",
+          "gstin" => "33AAACA1234A1ZR",
           "phone" => "9000000001",
           "billing_line1" => "1 Main Rd",
           "billing_city" => "Chennai",
@@ -308,7 +308,7 @@ defmodule QuantumBilling.Clients.ImportTest do
         })
 
       rows = [
-        row(%{name: "Renamed Co", gstin: "33aaaca1234a1z5"}),
+        row(%{name: "Renamed Co", gstin: "33aaaca1234a1zr"}),
         row(%{name: "existing co", phone: "+91 90000 00001"}),
         row(%{name: "New Co"})
       ]
@@ -316,7 +316,7 @@ defmodule QuantumBilling.Clients.ImportTest do
       assert [
                %{
                  status: :duplicate,
-                 errors: ["A client with GSTIN 33AAACA1234A1Z5 already exists."]
+                 errors: ["A client with GSTIN 33AAACA1234A1ZR already exists."]
                },
                %{
                  status: :duplicate,
@@ -345,8 +345,8 @@ defmodule QuantumBilling.Clients.ImportTest do
 
     test "skips rows repeated within the file" do
       rows = [
-        row(%{gstin: "33AAACA1234A1Z5"}),
-        row(%{name: "Other name", gstin: "33AAACA1234A1Z5", phone: "9000000002"}),
+        row(%{gstin: "33AAACA1234A1ZR"}),
+        row(%{name: "Other name", gstin: "33AAACA1234A1ZR", phone: "9000000002"}),
         row(%{name: "ACME TRADERS"}),
         row(%{name: "Fine Co", phone: "9000000003"})
       ]

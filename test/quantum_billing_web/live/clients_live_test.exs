@@ -68,7 +68,7 @@ defmodule QuantumBillingWeb.ClientsLiveTest do
         QuantumBilling.Clients.create_client(%{
           "client_type" => "Registered Business",
           "name" => "Acme Traders",
-          "gstin" => "27AABCA1234A1Z5",
+          "gstin" => "27AABCA1234A1ZJ",
           "email" => "billing@acme.in",
           "phone" => "9876543210",
           "billing_line1" => "123 Business Park",
@@ -97,7 +97,7 @@ defmodule QuantumBillingWeb.ClientsLiveTest do
       {:ok, _view, html} = live(conn, ~p"/clients")
 
       assert html =~ "Acme Traders"
-      assert html =~ "27AABCA1234A1Z5"
+      assert html =~ "27AABCA1234A1ZJ"
       assert html =~ "billing@acme.in"
       assert html =~ "Walk-in Buyer"
       refute html =~ "No clients yet"

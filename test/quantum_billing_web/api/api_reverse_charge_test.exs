@@ -44,7 +44,7 @@ defmodule QuantumBillingWeb.API.ReverseChargeTest do
   end
 
   test "a GST business creates a reverse-charge invoice; the tax is not charged", %{owner: owner} do
-    client = registered_client("27AAACN1234B1Z2")
+    client = registered_client("27AAACN1234B1Z5")
 
     response =
       owner
@@ -81,7 +81,7 @@ defmodule QuantumBillingWeb.API.ReverseChargeTest do
   end
 
   test "a forward-charge invoice reports no reverse-charge tax", %{owner: owner} do
-    client = registered_client("27AAACN1234B1Z3")
+    client = registered_client("27AAACN1234B1Z5")
 
     response =
       owner
@@ -99,7 +99,7 @@ defmodule QuantumBillingWeb.API.ReverseChargeTest do
   end
 
   test "a GST business creates a reverse-charge quotation", %{owner: owner} do
-    client = registered_client("27AAACN1234B1Z4")
+    client = registered_client("27AAACN1234B1Z5")
 
     body =
       client

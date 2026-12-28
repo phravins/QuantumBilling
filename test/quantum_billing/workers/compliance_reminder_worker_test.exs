@@ -11,7 +11,7 @@ defmodule QuantumBilling.Workers.ComplianceReminderWorkerTest do
   # On this date April's GSTR-1 (due 11 May) and GSTR-3B (20 May) are overdue, and
   # May's GSTR-1 is fourteen days out, so the lead window decides it.
   @today ~D[2024-05-28]
-  @gstin "27AABCU9603R1ZM"
+  @gstin "27AABCU9603R1ZN"
 
   defp registration(over \\ %{}) do
     struct(%Organization{gstin: @gstin, reminder_lead_days: 7}, over)

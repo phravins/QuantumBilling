@@ -8,7 +8,7 @@ defmodule QuantumBilling.ComplianceTest do
   # suite runs. Filings are passed in, so nothing here touches the database
   # (compliance_filings_test.exs covers the stored ones).
   @today ~D[2024-05-28]
-  @gstin "27AABCU9603R1ZM"
+  @gstin "27AABCU9603R1ZN"
   @no_filings %{}
 
   defp obligations(today \\ @today, filings \\ @no_filings),

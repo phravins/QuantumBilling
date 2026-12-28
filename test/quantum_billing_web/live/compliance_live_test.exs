@@ -6,7 +6,7 @@ defmodule QuantumBillingWeb.ComplianceLiveTest do
   alias QuantumBilling.Compliance
   alias QuantumBilling.Settings
 
-  @gstin "27AABCA1234A1Z5"
+  @gstin "27AABCA1234A1ZJ"
 
   defp register_gstin(gstin \\ @gstin) do
     Settings.update_section(

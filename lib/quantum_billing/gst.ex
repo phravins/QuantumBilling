@@ -14,8 +14,12 @@ defmodule QuantumBilling.GST do
   # State code, PAN, entity number, literal Z, checksum.
   @gstin_format ~r/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/
 
+  # GSTIN checksum alphabet: the character's position is its value (0-35).
+  @checksum_chars ~c"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  @checksum_values @checksum_chars |> Enum.with_index() |> Map.new()
+
   @doc """
-  The PAN inside a GSTIN (`"27AABCA1234A1Z5"` gives `"AABCA1234A"`), or `nil` if malformed.
+  The PAN inside a GSTIN (`"27AABCA1234A1ZJ"` gives `"AABCA1234A"`), or `nil` if malformed.
   """
   def pan_from_gstin(gstin) when is_binary(gstin) do
     if Regex.match?(@gstin_format, gstin), do: binary_part(gstin, 2, 10)
@@ -23,9 +27,34 @@ defmodule QuantumBilling.GST do
 
   def pan_from_gstin(_gstin), do: nil
 
-  @doc "True when `gstin` is a well-formed GSTIN."
-  def valid_gstin?(gstin) when is_binary(gstin), do: Regex.match?(@gstin_format, gstin)
+  @doc """
+  True when `gstin` is well-formed and its last character is the correct
+  checksum. This is offline: it does not say the registration is active.
+  """
+  def valid_gstin?(gstin) when is_binary(gstin) do
+    Regex.match?(@gstin_format, gstin) and checksum_ok?(gstin)
+  end
+
   def valid_gstin?(_gstin), do: false
+
+  @doc """
+  The checksum character for the first 14 characters of a GSTIN (the
+  mod-36 algorithm), e.g. `checksum_char("27AAPFU0939F1Z")` gives `"V"`.
+  """
+  def checksum_char(<<body::binary-size(14), _rest::binary>>) do
+    sum =
+      body
+      |> String.to_charlist()
+      |> Enum.with_index()
+      |> Enum.reduce(0, fn {char, index}, acc ->
+        product = Map.fetch!(@checksum_values, char) * if(rem(index, 2) == 0, do: 1, else: 2)
+        acc + div(product, 36) + rem(product, 36)
+      end)
+
+    <<Enum.at(@checksum_chars, rem(36 - rem(sum, 36), 36))>>
+  end
+
+  defp checksum_ok?(gstin), do: checksum_char(gstin) == binary_part(gstin, 14, 1)
 
   @doc """
   The two-digit code in a state label (`"Maharashtra (27)"` gives `"27"`), or `nil`.
@@ -49,6 +78,22 @@ defmodule QuantumBilling.GST do
     changeset
     |> update_change(field, &upcase/1)
     |> validate_format(field, @gstin_format, message: message)
+    |> validate_gstin_checksum(field)
+  end
+
+  # Only reached for well-formed values: a format error is reported on its own.
+  defp validate_gstin_checksum(%{errors: errors} = changeset, field) do
+    value = get_change(changeset, field)
+
+    if is_binary(value) and not Keyword.has_key?(errors, field) and not checksum_ok?(value) do
+      add_error(
+        changeset,
+        field,
+        "has an invalid checksum character; check it for typing mistakes"
+      )
+    else
+      changeset
+    end
   end
 
   @doc """

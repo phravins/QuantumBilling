@@ -20,7 +20,7 @@ defmodule QuantumBilling.BackupTest do
           %{
             client_type: "Registered Business",
             name: "Acme Corp",
-            gstin: "27AAACA1234A1Z5",
+            gstin: "27AAACA1234A1ZK",
             phone: "9876543210",
             email: "billing@acme.test",
             billing_line1: "Main St",
@@ -941,7 +941,7 @@ defmodule QuantumBilling.BackupTest do
       {:ok, _organization} =
         Settings.update_section(
           Settings.get_organization(),
-          %{"company_name" => "Acme Exports", "gstin" => "27AAACA1234A1Z5"},
+          %{"company_name" => "Acme Exports", "gstin" => "27AAACA1234A1ZK"},
           :general
         )
 
@@ -971,7 +971,7 @@ defmodule QuantumBilling.BackupTest do
 
       # Rows keep their original ids, so the sequences have to be moved past
       # them or the next insert fails on the primary key.
-      assert %{id: id} = client_fixture(%{name: "Globex", gstin: "27AAACN1234C1ZP"})
+      assert %{id: id} = client_fixture(%{name: "Globex", gstin: "27AAACN1234C1Z3"})
       assert is_integer(id)
     end
 
@@ -1013,7 +1013,7 @@ defmodule QuantumBilling.BackupTest do
               "distance_km" => 320,
               "mode_of_transport" => "Road",
               "vehicle_number" => "MH12AB1234",
-              "transporter_id" => "27AAACG1234A1ZP",
+              "transporter_id" => "27AAACG1234A1ZE",
               "transporter_name" => "Blue Dart"
             })
           ]

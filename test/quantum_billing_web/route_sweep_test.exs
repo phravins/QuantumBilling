@@ -27,7 +27,7 @@ defmodule QuantumBillingWeb.RouteSweepTest do
         Settings.get_organization(),
         %{
           "company_name" => "Quantum Billing Tech",
-          "gstin" => "27AABCQ9999Q1Z5",
+          "gstin" => "27AABCQ9999Q1Z2",
           "pan" => "AABCQ9999Q",
           "state" => "Maharashtra (27)",
           # The seller's own address is part of an e-invoice, so the XML route
@@ -45,7 +45,7 @@ defmodule QuantumBillingWeb.RouteSweepTest do
       Clients.create_client(%{
         "client_type" => "Registered Business",
         "name" => "Acme Traders",
-        "gstin" => "27AABCA1234A1Z5",
+        "gstin" => "27AABCA1234A1ZJ",
         "phone" => "9876543210",
         "email" => "billing@acme.test",
         "billing_line1" => "1 Main Street",
@@ -264,7 +264,7 @@ defmodule QuantumBillingWeb.RouteSweepTest do
 
       assert response =~ "<?xml"
       assert response =~ invoice.invoice_number
-      assert response =~ "<Gstin>27AABCQ9999Q1Z5</Gstin>"
+      assert response =~ "<Gstin>27AABCQ9999Q1Z2</Gstin>"
     end
 
     test "an invoice that cannot be filed is refused, not written wrong", context do

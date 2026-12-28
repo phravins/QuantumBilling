@@ -20,7 +20,7 @@ defmodule QuantumBilling.GSTNExporterTest do
       place_of_supply: "Maharashtra (27)",
       company_state: "Maharashtra (27)",
       client_name: "Delta Retailers",
-      client_gstin: "27CCCDE1234F1Z5",
+      client_gstin: "27CCCDE1234F1ZW",
       taxable_value: 5_000_000,
       cgst_amount: 450_000,
       sgst_amount: 450_000,
@@ -370,7 +370,7 @@ defmodule QuantumBilling.GSTNExporterTest do
       }
 
       assert {:ok, gst} =
-               Invoices.create_invoice(Map.put(attrs, "client_gstin", "27CCCDE1234F1Z5"))
+               Invoices.create_invoice(Map.put(attrs, "client_gstin", "27CCCDE1234F1ZW"))
 
       assert {:ok, _} =
                Settings.update_section(
@@ -631,7 +631,7 @@ defmodule QuantumBilling.GSTNExporterTest do
 
       assert {:ok, december} = GSTNExporter.generate_gstr1_json("122026")
 
-      assert [%{"ctin" => "27CCCDE1234F1Z5", "nt" => [note]}] = december["cdnr"]
+      assert [%{"ctin" => "27CCCDE1234F1ZW", "nt" => [note]}] = december["cdnr"]
       assert note["nt_num"] == "CN-0001"
       assert note["nt_dt"] == "01-12-2026"
       assert note["ntty"] == "C"
@@ -821,7 +821,7 @@ defmodule QuantumBilling.GSTNExporterTest do
         invoice =
           invoice(%{
             place_of_supply: "Karnataka (29)",
-            client_gstin: "29CCCDE1234F1Z5",
+            client_gstin: "29CCCDE1234F1ZS",
             taxable_value: amount + 100,
             cgst_amount: 0,
             sgst_amount: 0,
@@ -846,7 +846,7 @@ defmodule QuantumBilling.GSTNExporterTest do
         invoice =
           invoice(%{
             place_of_supply: "Karnataka (29)",
-            client_gstin: "29CCCDE1234F1Z5",
+            client_gstin: "29CCCDE1234F1ZS",
             taxable_value: 30_000,
             cgst_amount: 0,
             sgst_amount: 0,
@@ -893,7 +893,7 @@ defmodule QuantumBilling.GSTNExporterTest do
         invoice =
           invoice(%{
             place_of_supply: if(interstate, do: "Karnataka (29)", else: "Maharashtra (27)"),
-            client_gstin: if(interstate, do: "29CCCDE1234F1Z5", else: "27CCCDE1234F1Z5"),
+            client_gstin: if(interstate, do: "29CCCDE1234F1ZS", else: "27CCCDE1234F1ZW"),
             taxable_value: 200,
             cgst_amount: if(interstate, do: 0, else: 18),
             sgst_amount: if(interstate, do: 0, else: 18),

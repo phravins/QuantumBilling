@@ -9,7 +9,7 @@ defmodule QuantumBilling.RecurringTest do
       Clients.create_client(%{
         client_type: "Registered Business",
         name: "Acme Corp",
-        gstin: "27AAACA1234A1Z5",
+        gstin: "27AAACA1234A1ZK",
         phone: "9876543210",
         billing_line1: "Main St",
         billing_city: "Mumbai",

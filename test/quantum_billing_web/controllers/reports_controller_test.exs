@@ -53,7 +53,7 @@ defmodule QuantumBillingWeb.ReportsControllerTest do
         report_type: "Tax Liability",
         client: "All Clients",
         status: "Cancelled",
-        gstin: "27AAACP8542D1ZS"
+        gstin: "27AAACP8542D1ZI"
       ]
 
       assert conn |> get(~p"/reports/export?#{params}") |> response(200) =~ "Tax Type,"

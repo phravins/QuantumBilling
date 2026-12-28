@@ -13,7 +13,7 @@ defmodule QuantumBilling.ClientBinTest do
   alias QuantumBilling.Recurring
   alias QuantumBilling.Recurring.RecurringProfile
 
-  @gstin "27AABCA1234A1Z5"
+  @gstin "27AABCA1234A1ZJ"
 
   defp client_fixture(overrides \\ %{}) do
     {:ok, client} =

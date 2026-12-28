@@ -93,7 +93,7 @@ defmodule QuantumBillingWeb.BinLiveTest do
       Clients.create_client(%{
         "client_type" => "Registered Business",
         "name" => name,
-        "gstin" => "27AABCA1234A1Z5",
+        "gstin" => "27AABCA1234A1ZJ",
         "email" => "accounts@northwind.test",
         "phone" => "9876543210",
         "billing_line1" => "123 Business Park",
@@ -522,7 +522,7 @@ defmodule QuantumBillingWeb.BinLiveTest do
       {:ok, view, _html} = live(conn, ~p"/bin")
 
       assert has_element?(view, "#bin-client-#{client.id}", "Northwind Traders")
-      assert has_element?(view, "#bin-client-#{client.id}", "27AABCA1234A1Z5")
+      assert has_element?(view, "#bin-client-#{client.id}", "27AABCA1234A1ZJ")
       assert has_element?(view, "#bin-restore-client-#{client.id}")
       assert has_element?(view, "#bin-purge-client-#{client.id}[data-confirm]")
 

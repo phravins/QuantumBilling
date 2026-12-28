@@ -25,7 +25,7 @@ defmodule QuantumBilling.BinTest do
       place_of_supply: "Maharashtra (27)",
       company_state: "Maharashtra (27)",
       client_name: "Delta Retailers",
-      client_gstin: "27CCCDE1234F1Z5",
+      client_gstin: "27CCCDE1234F1ZW",
       taxable_value: 10_000_000,
       cgst_amount: 900_000,
       sgst_amount: 900_000,

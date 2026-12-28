@@ -20,7 +20,7 @@ defmodule QuantumBillingWeb.InvoicePanelLiveTest do
         Settings.get_organization(),
         %{
           "company_name" => "ABC Solutions Private Limited",
-          "gstin" => "27AABCA1234A1Z5",
+          "gstin" => "27AABCA1234A1ZJ",
           "pan" => "AABCA1234A",
           "state" => "Maharashtra (27)"
         },
@@ -39,7 +39,7 @@ defmodule QuantumBillingWeb.InvoicePanelLiveTest do
         "payment_terms" => "Net 15 Days",
         "place_of_supply" => "Maharashtra (27)",
         "client_name" => "V2V Technologies",
-        "client_gstin" => "27AAACP8542D1ZS",
+        "client_gstin" => "27AAACP8542D1ZI",
         "items" => %{
           "0" => %{
             "description" => "Web Development Services",

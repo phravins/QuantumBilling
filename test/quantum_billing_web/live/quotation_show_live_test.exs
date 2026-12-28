@@ -18,7 +18,7 @@ defmodule QuantumBillingWeb.QuotationShowLiveTest do
         Settings.get_organization(),
         %{
           "company_name" => "ABC Solutions Private Limited",
-          "gstin" => "27AABCA1234A1Z5",
+          "gstin" => "27AABCA1234A1ZJ",
           "pan" => "AABCA1234A",
           "state" => "Maharashtra (27)"
         },

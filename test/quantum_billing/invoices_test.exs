@@ -13,7 +13,7 @@ defmodule QuantumBilling.InvoicesTest do
         Settings.get_organization(),
         %{
           "company_name" => "ABC Solutions Private Limited",
-          "gstin" => "27AABCA1234A1Z5",
+          "gstin" => "27AABCA1234A1ZJ",
           "pan" => "AABCA1234A",
           "state" => "Maharashtra (27)",
           "address" => "123 Business Park, Mumbai"
@@ -91,7 +91,7 @@ defmodule QuantumBilling.InvoicesTest do
       "status" => "Paid",
       "invoice_number" => "FORGED-1",
       "company_name" => "Impostor Pvt Ltd",
-      "company_gstin" => "29AAAAA0000A1Z5",
+      "company_gstin" => "29AAAAA0000A1ZY",
       "company_state" => "Karnataka (29)",
       "company_address" => "Elsewhere",
       "layout_xml" => "<invoice-template version=\"1\"/>"
@@ -103,7 +103,7 @@ defmodule QuantumBilling.InvoicesTest do
       assert invoice.status == "Draft"
       refute invoice.invoice_number == "FORGED-1"
       refute invoice.company_name == "Impostor Pvt Ltd"
-      refute invoice.company_gstin == "29AAAAA0000A1Z5"
+      refute invoice.company_gstin == "29AAAAA0000A1ZY"
       refute invoice.layout_xml == @server_set["layout_xml"]
     end
 
@@ -397,7 +397,7 @@ defmodule QuantumBilling.InvoicesTest do
       assert {:ok, invoice} = Invoices.create_invoice(attrs())
 
       assert invoice.company_name == "ABC Solutions Private Limited"
-      assert invoice.company_gstin == "27AABCA1234A1Z5"
+      assert invoice.company_gstin == "27AABCA1234A1ZJ"
       assert invoice.company_state == "Maharashtra (27)"
     end
 
@@ -558,7 +558,7 @@ defmodule QuantumBilling.InvoicesTest do
     setup :setup_company
 
     setup do
-      {:ok, acme} = client("Acme Traders", "27AABCA1234A1Z5")
+      {:ok, acme} = client("Acme Traders", "27AABCA1234A1ZJ")
       {:ok, other} = client("Walk-in Buyer", nil)
 
       %{acme: acme, other: other}

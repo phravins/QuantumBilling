@@ -23,7 +23,7 @@ defmodule QuantumBillingWeb.RecordCustomFieldsLiveTest do
           invoice_type: "Tax Invoice",
           place_of_supply: "Maharashtra (27)",
           company_name: "ABC Solutions Private Limited",
-          company_gstin: "27AABCA1234A1Z5",
+          company_gstin: "27AABCA1234A1ZJ",
           company_state: "Maharashtra (27)",
           client_name: "V2V Technologies",
           client_state: "Maharashtra (27)",
