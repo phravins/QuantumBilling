@@ -351,12 +351,3 @@ mix precommit   # warnings as errors, drop unused locked deps, format, then the 
 This project is licensed under the [MIT License](LICENSE). Copyright (c) 2026 phravins.
 
 ---
-
-<p align="center">
-  <a href="https://osworks.in"><img src="docs/assets/osworks-mark.svg" alt="OSWORKS" width="56"></a>
-</p>
-
-<p align="center">
-  QuantumBilling is a community driven project under <a href="https://osworks.in"><strong>OSWORKS</strong></a>.<br>
-  <a href="https://osworks.in">osworks.in</a>
-</p>
