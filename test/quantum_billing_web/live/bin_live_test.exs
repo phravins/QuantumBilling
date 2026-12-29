@@ -8,7 +8,10 @@ defmodule QuantumBillingWeb.BinLiveTest do
   import Ecto.Query
   import Phoenix.LiveViewTest
 
+  alias QuantumBilling.Accounts.Scope
   alias QuantumBilling.Audit
+  alias QuantumBilling.Banking
+  alias QuantumBilling.Businesses
   alias QuantumBilling.Clients
   alias QuantumBilling.Clients.Client
   alias QuantumBilling.CreditNotes
@@ -434,6 +437,59 @@ defmodule QuantumBillingWeb.BinLiveTest do
       assert Enum.any?(Audit.list_audit_logs(), fn log ->
                log.action == "purge_invoice" and log.user_id == user.id
              end)
+    end
+
+    # Matching a payment to an invoice is a record of money received, so the
+    # invoice stays, and the page says why.
+    test "refuses an invoice matched to a bank transaction", %{conn: conn, user: user} do
+      invoice = binned_invoice()
+      business = Businesses.default!()
+
+      scope =
+        user
+        |> Scope.for_user()
+        |> Scope.put_membership(Businesses.get_membership(user, business.id))
+
+      {:ok, statement} =
+        Banking.create_statement(
+          scope,
+          %{
+            filename: "hdfc-march.csv",
+            account_label: "HDFC Operating",
+            account_last4: "4321",
+            bank_name: "HDFC Bank",
+            currency: "INR"
+          },
+          %{file_fingerprint: "bin-test-#{System.unique_integer([:positive])}"}
+        )
+
+      {:ok, _tx} =
+        Banking.create_transaction(
+          scope,
+          statement,
+          %{
+            transaction_date: ~D[2026-03-10],
+            description: "NEFT-CR-V2V TECHNOLOGIES",
+            reference: "UTR123456",
+            amount: invoice.grand_total,
+            direction: "credit",
+            currency: "INR"
+          },
+          %{
+            status: "matched",
+            matched_invoice_id: invoice.id,
+            confirmed_by_id: user.id,
+            confirmed_at: DateTime.utc_now(:second)
+          }
+        )
+
+      {:ok, view, _html} = live(conn, ~p"/bin")
+
+      view |> element("#bin-purge-invoice-#{invoice.id}") |> render_click()
+
+      assert has_element?(view, "#flash-error", "matched to a bank transaction")
+      assert has_element?(view, "#bin-invoice-#{invoice.id}")
+      assert Repo.get(Invoice, invoice.id)
     end
 
     test "removes a recurring profile for good", %{conn: conn} do

@@ -6,8 +6,9 @@ defmodule QuantumBillingWeb.BinLive do
   Each row offers Restore and Delete permanently (the only hard delete in the
   app). Rows from six contexts are flattened by `entry/1`, and the stream is
   reset on every change so the filter counts stay right. Designs used by
-  invoices and clients with credit notes can't be purged. A restore is refused
-  when its GSTIN or invoice slot has been taken.
+  invoices, clients with credit notes and invoices matched to a bank transaction
+  can't be purged. A restore is refused when its GSTIN or invoice slot has been
+  taken.
 
   At most `limit` entries are read: the newest `limit` of each kind, merged.
   The tab counts come from count queries, and "Show more" raises the limit.
@@ -211,8 +212,17 @@ defmodule QuantumBillingWeb.BinLive do
 
   defp purge(%Invoice{} = invoice, opts) do
     case Invoices.purge_invoice(invoice, opts) do
-      {:ok, invoice} -> {:ok, "Invoice #{invoice.invoice_number} permanently deleted."}
-      {:error, _reason} -> {:error, "That invoice could not be deleted."}
+      {:ok, invoice} ->
+        {:ok, "Invoice #{invoice.invoice_number} permanently deleted."}
+
+      # The delete maps one constraint: a bank transaction matched to the invoice.
+      {:error, %Ecto.Changeset{errors: [{:id, _} | _]}} ->
+        {:error,
+         "Invoice #{invoice.invoice_number} is matched to a bank transaction, so it cannot " <>
+           "be permanently deleted."}
+
+      {:error, _reason} ->
+        {:error, "That invoice could not be deleted."}
     end
   end
 
