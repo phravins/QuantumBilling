@@ -1256,7 +1256,15 @@ defmodule QuantumBilling.Invoices do
 
                eway_bill_ids = deleted_bill_ids || []
 
-               case Repo.delete(locked) do
+               locked_changeset =
+                 locked
+                 |> Ecto.Changeset.change()
+                 |> Ecto.Changeset.foreign_key_constraint(:id,
+                   name: :bank_transactions_matched_invoice_id_fkey,
+                   message: "is matched to a reconciled bank transaction"
+                 )
+
+               case Repo.delete(locked_changeset) do
                  {:ok, deleted} -> {deleted, eway_bill_ids}
                  {:error, changeset} -> Repo.rollback({:changeset, changeset})
                end
