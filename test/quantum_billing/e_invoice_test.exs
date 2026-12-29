@@ -687,10 +687,23 @@ defmodule QuantumBilling.EInvoiceTest do
     end
 
     test "is refused when the invoice was issued without one", %{organization: organization} do
-      for gstin <- [nil, "", "NOT-A-GSTIN"] do
+      for gstin <- [nil, "", "   "] do
         invoice = %{invoice() | company_gstin: gstin}
         assert {:error, message} = EInvoice.registration_gstin(invoice, organization)
         assert message =~ "issued without your GSTIN"
+      end
+    end
+
+    test "is refused, naming the GSTIN, when the saved one is not valid", %{
+      organization: organization
+    } do
+      # Malformed, and well-formed with the wrong check character (a typing mistake).
+      for gstin <- ["NOT-A-GSTIN", "27AABCA1234A1Z5"] do
+        invoice = %{invoice() | company_gstin: gstin}
+        assert {:error, message} = EInvoice.registration_gstin(invoice, organization)
+        assert message =~ "issued under GSTIN #{gstin}, which is not a valid GSTIN"
+        assert message =~ "typing mistakes"
+        refute message =~ "without your GSTIN"
       end
     end
 

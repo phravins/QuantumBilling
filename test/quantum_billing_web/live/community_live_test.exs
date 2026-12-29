@@ -112,7 +112,7 @@ defmodule QuantumBillingWeb.CommunityLiveTest do
     refute has_element?(view, "#contributor-grace img")
   end
 
-  test "links to the community, OSWORKS and the ways to take part", %{conn: conn} do
+  test "links to the community and the ways to take part", %{conn: conn} do
     Req.Test.stub(QuantumBilling.GitHub, &github/1)
 
     {:ok, view, _html} = live(conn, ~p"/community")
@@ -121,7 +121,8 @@ defmodule QuantumBillingWeb.CommunityLiveTest do
     refute has_element?(view, "#community-discord")
     refute has_element?(view, ~s|a[href*="discord"]|)
     assert has_element?(view, ~s|#community-github[href="#{repo}"]|)
-    assert has_element?(view, ~s|#community-osworks[href="https://osworks.in"]|)
+    refute has_element?(view, "#community-osworks-section")
+    refute render(view) =~ ~r/osworks/i
     assert has_element?(view, ~s|#community-issues[href="#{repo}/issues"]|)
     assert has_element?(view, ~s|#community-conduct[href$="CODE_OF_CONDUCT.md"]|)
     assert has_element?(view, ~s|#community-releases[href="#{repo}/releases"]|)

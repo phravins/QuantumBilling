@@ -133,7 +133,7 @@ defmodule QuantumBilling.EInvoice.IRPClientTest do
       refuse_requests()
 
       assert {:error, message} = IRPClient.generate_irn(live_invoice("NOT-A-GSTIN"))
-      assert message =~ "issued without your GSTIN"
+      assert message =~ "issued under GSTIN NOT-A-GSTIN, which is not a valid GSTIN"
     end
 
     test "refuses an invoice issued under a GSTIN Settings no longer holds" do
