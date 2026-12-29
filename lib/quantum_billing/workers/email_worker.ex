@@ -7,8 +7,11 @@ defmodule QuantumBilling.Workers.EmailWorker do
   """
   use QuantumBilling.Worker, queue: :mailers, max_attempts: 5
 
+  # Supports both ledger delivery jobs and Oban reset-password email jobs.
+
   require Logger
 
+  alias QuantumBilling.Accounts
   alias QuantumBilling.Compliance.ReminderEmail
   alias QuantumBilling.Compliance.Task
   alias QuantumBilling.EWayBillNotifier
@@ -30,6 +33,20 @@ defmodule QuantumBilling.Workers.EmailWorker do
 
       delivery ->
         deliver(delivery, job)
+    end
+  end
+
+  def process(%Oban.Job{
+        args: %{
+          "action" => "deliver_reset_password_instructions",
+          "email" => email,
+          "reset_url_template" => reset_url_template
+        }
+      })
+      when is_binary(email) and is_binary(reset_url_template) do
+    case Accounts.deliver_reset_password_email_now(email, reset_url_template) do
+      :ok -> :ok
+      {:error, reason} -> {:error, reason}
     end
   end
 
