@@ -354,19 +354,14 @@ defmodule QuantumBilling.CreditNotes do
   end
 
   # The invoice's VAT breakdown, scaled to the note's own taxable value and tax.
-  defp put_breakdown(changeset, %Invoice{tax_breakdown: [_ | _] = breakdown} = invoice) do
+  defp put_breakdown(changeset, %Invoice{tax_breakdown: [_ | _] = breakdown}) do
     taxable = Ecto.Changeset.get_field(changeset, :subtotal) || 0
     tax = Ecto.Changeset.get_field(changeset, :tax_total) || 0
 
     scaled =
       breakdown
-      |> Enum.map(fn line ->
-        line
-        |> Map.put("taxable", scale(line["taxable"], taxable, invoice.taxable_value))
-        |> Map.put("tax", scale(line["tax"], tax, invoice_tax(invoice)))
-      end)
-      |> settle("taxable", taxable)
-      |> settle("tax", tax)
+      |> allocate("taxable", taxable)
+      |> allocate("tax", tax)
 
     Ecto.Changeset.put_change(changeset, :tax_breakdown, scaled)
   end
@@ -376,9 +371,26 @@ defmodule QuantumBilling.CreditNotes do
   defp scale(_value, _part, whole) when whole in [nil, 0], do: 0
   defp scale(value, part, whole), do: round((value || 0) * part / whole)
 
-  # Puts any rounding difference on the first line, so lines sum to the total.
-  defp settle([first | rest] = lines, key, total) do
-    diff = total - Enum.sum(Enum.map(lines, &(&1[key] || 0)))
-    [Map.update(first, key, diff, &(&1 + diff)) | rest]
+  # Round cumulative shares so each group receives the difference between two
+  # rounded totals. A zero-weight group cannot absorb another group's rounding.
+  defp allocate([first | rest] = lines, key, total) do
+    weight = Enum.sum(Enum.map(lines, &(&1[key] || 0)))
+
+    if weight == 0 do
+      # Preserve the existing fallback for explicit amounts with no source weights.
+      [Map.put(first, key, total) | Enum.map(rest, &Map.put(&1, key, 0))]
+    else
+      half = div(weight, 2)
+      rounding = if total < 0, do: -half, else: half
+
+      {allocated, _} =
+        Enum.map_reduce(lines, {0, 0}, fn line, {cumulative, previous} ->
+          cumulative = cumulative + (line[key] || 0)
+          current = div(cumulative * total + rounding, weight)
+          {Map.put(line, key, current - previous), {cumulative, current}}
+        end)
+
+      allocated
+    end
   end
 end

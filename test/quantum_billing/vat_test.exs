@@ -292,6 +292,61 @@ defmodule QuantumBilling.VATTest do
       assert note.tax_breakdown |> Enum.map(& &1["taxable"]) |> Enum.sum() == 75_000
     end
 
+    test "partial notes keep rounding off a group that collected no VAT", %{owner: owner} do
+      {:ok, client} = Clients.create_client(Map.put(@client, "tax_number", @trn))
+
+      lines =
+        for {percent, amount} <- [{"20", "0.01"}, {"10", "10"}, {"5", "20"}] do
+          {:ok, rate} =
+            TaxRates.create_rate(owner, %{
+              "name" => "Test #{percent}%",
+              "category" => "standard",
+              "percent" => percent
+            })
+
+          line(rate, amount)
+        end
+
+      invoice = create_invoice!(lines, %{"client_id" => to_string(client.id)})
+      assert Enum.map(invoice.tax_breakdown, & &1["tax"]) == [0, 100, 100]
+
+      for type <- ["Debit", "Credit"] do
+        {:ok, note} =
+          CreditNotes.create_credit_note_for_invoice(invoice, %{
+            "note_type" => type,
+            "grand_total" => "16.16"
+          })
+
+        saved = Repo.reload!(note)
+        assert saved.tax_total == 101
+        assert Enum.map(saved.tax_breakdown, & &1["tax"]) == [0, 51, 50]
+        assert saved.subtotal == 1_515
+        assert Enum.map(saved.tax_breakdown, & &1["taxable"]) == [1, 504, 1_010]
+
+        html = QuantumBillingWeb.CreditNoteDocument.html(Repo.preload(saved, :invoice))
+        refute html =~ "-0.01"
+      end
+
+      {:ok, full} =
+        CreditNotes.create_credit_note_for_invoice(invoice, %{"note_type" => "Credit"})
+
+      assert full.tax_breakdown == invoice.tax_breakdown
+    end
+
+    test "a VAT note with only untaxed groups keeps every tax share at zero" do
+      {:ok, client} = Clients.create_client(Map.put(@client, "tax_number", @trn))
+
+      invoice =
+        create_invoice!(
+          [line(rate("Zero-rated"), "10"), line(rate("Exempt"), "20")],
+          %{"client_id" => to_string(client.id)}
+        )
+
+      {:ok, note} = CreditNotes.create_credit_note_for_invoice(invoice, %{"grand_total" => "10"})
+      assert Enum.map(note.tax_breakdown, & &1["tax"]) == [0, 0]
+      assert Enum.sum(Enum.map(note.tax_breakdown, & &1["taxable"])) == 1_000
+    end
+
     test "reports show VAT by rate" do
       create_invoice!([line(rate("Standard 5%"), "1000"), line(rate("Zero-rated"), "500")])
 
