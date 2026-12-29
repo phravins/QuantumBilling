@@ -10,6 +10,7 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
   import QuantumBilling.AccountsFixtures
 
   alias QuantumBilling.Accounts
+  alias QuantumBilling.ApiKeys
   alias QuantumBilling.Businesses
 
   setup :register_and_log_in_owner
@@ -149,12 +150,14 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       {:ok, view, _html} = live(conn, ~p"/settings/team")
 
       render_click(view, "set_role", %{"id" => to_string(other.id), "role" => "staff"})
+      view |> element("#confirm-offboarding") |> render_click()
 
       assert_receive %Phoenix.Socket.Broadcast{event: "disconnect"}
 
       assert QuantumBilling.Repo.exists?(
-               from l in QuantumBilling.Audit.AuditLog,
+               from(l in QuantumBilling.Audit.AuditLog,
                  where: l.action == "member_role_changed" and l.user_id == ^me.id
+               )
              )
     end
 
@@ -164,12 +167,14 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       {:ok, view, _html} = live(conn, ~p"/settings/team")
 
       render_click(view, "remove", %{"id" => to_string(other.id)})
+      view |> element("#confirm-offboarding") |> render_click()
 
       assert_receive %Phoenix.Socket.Broadcast{event: "disconnect"}
 
       assert QuantumBilling.Repo.exists?(
-               from l in QuantumBilling.Audit.AuditLog,
+               from(l in QuantumBilling.Audit.AuditLog,
                  where: l.action == "member_removed" and l.user_id == ^me.id
+               )
              )
     end
   end
@@ -184,9 +189,113 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       assert html =~ "is now owner"
       assert role(staff) == "owner"
 
-      html = render_click(view, "set_role", %{"id" => to_string(staff.id), "role" => "staff"})
+      render_click(view, "set_role", %{"id" => to_string(staff.id), "role" => "staff"})
+      html = view |> element("#confirm-offboarding") |> render_click()
       assert html =~ "is now staff"
       assert role(staff) == "staff"
+    end
+
+    test "offboarding confirmations list unrevoked API keys", %{conn: conn, user: actor} do
+      target = owner_fixture(%{email: "api-owner@example.com"})
+      business = Businesses.default!()
+
+      {:ok, _} =
+        ApiKeys.create_key(
+          %{"name" => "Inventory sync", "scopes" => ["invoices:read"]},
+          target,
+          business
+        )
+
+      {:ok, _} =
+        ApiKeys.create_key(
+          %{"name" => "Billing export", "scopes" => ["clients:read"]},
+          target,
+          business
+        )
+
+      {:ok, _} =
+        ApiKeys.create_key(
+          %{"name" => "Current owner key", "scopes" => ["invoices:read"]},
+          actor,
+          business
+        )
+
+      {:ok, view, _html} = live(conn, ~p"/settings/team")
+
+      for action <- ["demote", "remove"] do
+        view |> element("##{action}-member-#{target.id}") |> render_click()
+        assert has_element?(view, "#offboard-keys", "2 API keys: Billing export, Inventory sync.")
+        refute has_element?(view, "#offboard-keys", "Current owner key")
+        view |> element("#cancel-offboarding") |> render_click()
+        refute has_element?(view, "#offboard-dialog")
+      end
+    end
+
+    test "keys are refreshed on open and a changed list requires another confirmation", %{
+      conn: conn
+    } do
+      target = owner_fixture()
+      business = Businesses.default!()
+      {:ok, view, _} = live(conn, ~p"/settings/team")
+
+      create = fn name ->
+        ApiKeys.create_key(%{"name" => name, "scopes" => ["clients:read"]}, target, business)
+      end
+
+      {:ok, _} = create.("Early")
+      view |> element("#demote-member-#{target.id}") |> render_click()
+      assert has_element?(view, "#offboard-keys", "1 API key: Early")
+      {:ok, _} = create.("Late")
+      view |> element("#confirm-offboarding") |> render_click()
+      assert role(target) == "owner"
+      assert has_element?(view, "#offboard-keys", "2 API keys: Late, Early")
+      render_click(view, "confirm_offboarding", %{"review" => "expired"})
+      assert role(target) == "owner"
+      view |> element("#confirm-offboarding") |> render_click()
+      assert role(target) == "staff"
+      assert ApiKeys.creator_keys(business, target) == []
+    end
+
+    for action <- ["demote", "remove"] do
+      test "stale owner cannot #{action} a member or revoke their keys", %{
+        conn: conn,
+        user: actor
+      } do
+        action = unquote(action)
+        business = Businesses.default!()
+        target = owner_fixture()
+
+        {:ok, %{key: key, raw: raw}} =
+          ApiKeys.create_key(%{"name" => "Target", "scopes" => ["invoices:read"]}, target, business)
+
+        {:ok, view, _html} = live(conn, ~p"/settings/team")
+        view |> element("##{action}-member-#{target.id}") |> render_click()
+        assert has_element?(view, "#offboard-keys", "Target")
+
+        # Change access without broadcasting a disconnect, reproducing the stale socket window.
+        assert {:ok, _} = Accounts.set_role(business, actor, "staff", target)
+
+        if action == "demote" do
+          assert {:error, :not_owner} = Accounts.set_role(business, target, "staff", actor)
+        else
+          assert {:error, :not_owner} = Accounts.remove_member(business, target, actor)
+        end
+
+        html = view |> element("#confirm-offboarding") |> render_click()
+        assert html =~ "Only an owner of this business can"
+        assert role(target) == "owner"
+        assert is_nil(ApiKeys.get_key(business, key.id).revoked_at)
+        assert {:ok, _} = ApiKeys.authenticate(raw)
+      end
+    end
+
+    test "invalid role events do not crash the team page", %{conn: conn, user: owner} do
+      {:ok, view, _html} = live(conn, ~p"/settings/team")
+
+      assert render_click(view, "set_role", %{"id" => to_string(owner.id), "role" => "admin"}) =~
+               "Choose Owner or Staff."
+
+      assert role(owner) == "owner"
     end
 
     test "the last owner cannot be demoted", %{conn: conn, user: owner} do
@@ -210,6 +319,7 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       {:ok, view, _html} = live(conn, ~p"/settings/team")
 
       view |> element("#remove-member-#{staff.id}") |> render_click()
+      view |> element("#confirm-offboarding") |> render_click()
 
       assert role(staff) == nil
       refute has_element?(view, "#remove-member-#{staff.id}")
