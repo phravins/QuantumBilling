@@ -333,7 +333,7 @@ defmodule QuantumBilling.CalendarsTest do
           {:ok, _organization} =
             Settings.update_section(
               Settings.get_organization(),
-              %{"gstin" => "27AABCA1234A1Z5", "company_name" => "Northwind"},
+              %{"gstin" => "27AABCA1234A1ZJ", "company_name" => "Northwind"},
               :general
             )
 
@@ -353,7 +353,7 @@ defmodule QuantumBilling.CalendarsTest do
         {:ok, _organization} =
           Settings.update_section(
             Settings.get_organization(),
-            %{"gstin" => "27AABCA1234A1Z5", "company_name" => "Northwind"},
+            %{"gstin" => "27AABCA1234A1ZJ", "company_name" => "Northwind"},
             :general
           )
       end)

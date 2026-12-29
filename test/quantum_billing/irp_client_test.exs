@@ -7,7 +7,7 @@ defmodule QuantumBilling.EInvoice.IRPClientTest do
   alias QuantumBilling.Invoices.InvoiceItem
   alias QuantumBilling.Settings
 
-  @gstin "27AABCA1234A1Z5"
+  @gstin "27AABCA1234A1ZJ"
 
   # Sets IRP_* for the test and puts back what was there before.
   defp keep_irp_env(_context) do
@@ -50,7 +50,7 @@ defmodule QuantumBilling.EInvoice.IRPClientTest do
       invoice_date: ~D[2026-03-01],
       company_gstin: company_gstin,
       client_name: "Northwind Traders",
-      client_gstin: "29AAACI4166L1ZB",
+      client_gstin: "29AAACI4166L1Z8",
       place_of_supply: "Karnataka (29)",
       taxable_value: 100_000,
       igst_amount: 18_000,
@@ -81,8 +81,8 @@ defmodule QuantumBilling.EInvoice.IRPClientTest do
   test "generate_irn/2 simulates realistic IRP response in sandbox mode" do
     invoice = %Invoice{
       invoice_number: "INV-9901",
-      company_gstin: "27AABCU9603R1ZM",
-      client_gstin: "29AAACI4166L1ZB",
+      company_gstin: "27AABCU9603R1ZN",
+      client_gstin: "29AAACI4166L1Z8",
       grand_total: 118_000,
       total_items: 1,
       invoice_date: ~D[2026-03-01],
@@ -139,8 +139,8 @@ defmodule QuantumBilling.EInvoice.IRPClientTest do
     test "refuses an invoice issued under a GSTIN Settings no longer holds" do
       refuse_requests()
 
-      assert {:error, message} = IRPClient.generate_irn(live_invoice("29AAACI4166L1ZB"))
-      assert message =~ "issued under GSTIN 29AAACI4166L1ZB"
+      assert {:error, message} = IRPClient.generate_irn(live_invoice("29AAACI4166L1Z8"))
+      assert message =~ "issued under GSTIN 29AAACI4166L1Z8"
       assert message =~ @gstin
     end
 

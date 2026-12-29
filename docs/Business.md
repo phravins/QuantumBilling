@@ -166,7 +166,7 @@ A client stores:
 - Billing and shipping addresses, including state and PIN; shipping can copy billing.
 - Credit limit, payment terms in days, opening balance, notes, and Active/Inactive/Blocked status.
 
-Registered, composition, and SEZ client types require a GSTIN. The application checks GSTIN/PAN formats, agreement between a PAN and the PAN embedded in a GSTIN, and the GSTIN state prefix against the chosen billing state. It does not contact a government service to verify registration status or calculate a GSTIN checksum.
+Registered, composition, and SEZ client types require a GSTIN. The application checks GSTIN/PAN formats, agreement between a PAN and the PAN embedded in a GSTIN, and the GSTIN state prefix against the chosen billing state. It also verifies the GSTIN's last character, the checksum computed from the first 14 characters with the mod-36 algorithm, so a mistyped GSTIN is rejected with a "has an invalid checksum character" message; input is trimmed and upper-cased first. It does not contact a government service to verify registration status.
 
 For a VAT business the client form asks for the client's country and VAT number instead, and checks the number's format for that country; the GSTIN, PAN and state checks are skipped. The form also shows any custom fields defined for clients.
 

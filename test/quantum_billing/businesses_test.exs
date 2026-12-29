@@ -22,7 +22,7 @@ defmodule QuantumBilling.BusinessesTest do
 
   setup do
     owner = owner_fixture()
-    {:ok, other} = Businesses.create(owner, %{"name" => "Firm Two", "gstin" => "29AAACT1234B1Z5"})
+    {:ok, other} = Businesses.create(owner, %{"name" => "Firm Two", "gstin" => "29AAACT1234B1ZV"})
     %{owner: owner, first: Businesses.default!(), other: other}
   end
 
@@ -33,7 +33,7 @@ defmodule QuantumBilling.BusinessesTest do
           %{
             client_type: "Registered Business",
             name: "Acme Corp",
-            gstin: "27AAACA1234A1Z5",
+            gstin: "27AAACA1234A1ZK",
             phone: "9876543210",
             email: "billing@acme.test",
             billing_line1: "Main St",
@@ -86,7 +86,7 @@ defmodule QuantumBilling.BusinessesTest do
       Repo.with_business(other, fn ->
         organization = Settings.get_organization()
         assert organization.company_name == "Firm Two"
-        assert organization.gstin == "29AAACT1234B1Z5"
+        assert organization.gstin == "29AAACT1234B1ZV"
       end)
 
       # Business 1's settings are untouched.

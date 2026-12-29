@@ -12,7 +12,7 @@ defmodule QuantumBillingWeb.ClientImportTemplateController do
   @gst [
     {"Client name", "Acme Traders Pvt Ltd"},
     {"Client type", "Registered Business"},
-    {"GSTIN", "33AAACA1234A1Z5"},
+    {"GSTIN", "33AAACA1234A1ZR"},
     {"PAN", "AAACA1234A"},
     {"Email", "accounts@acme.example"},
     {"Phone", "9876543210"},

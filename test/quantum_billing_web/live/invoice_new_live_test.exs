@@ -16,7 +16,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
         Settings.get_organization(),
         %{
           "company_name" => "ABC Solutions Private Limited",
-          "gstin" => "27AABCA1234A1Z5",
+          "gstin" => "27AABCA1234A1ZJ",
           "pan" => "AABCA1234A",
           "state" => "Maharashtra (27)"
         },
@@ -31,7 +31,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
       Clients.create_client(%{
         "client_type" => "Registered Business",
         "name" => "V2V Technologies",
-        "gstin" => "27AAACP8542D1ZS",
+        "gstin" => "27AAACP8542D1ZI",
         "email" => "billing@v2v.in",
         "phone" => "9876543210",
         "billing_line1" => "123 Business Park",
@@ -81,7 +81,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
         "payment_terms" => "Net 15 Days",
         "place_of_supply" => "Maharashtra (27)",
         "client_name" => "V2V Technologies",
-        "client_gstin" => "27AAACP8542D1ZS",
+        "client_gstin" => "27AAACP8542D1ZI",
         "items" => %{
           "0" => %{
             "description" => "Web Development Services",
@@ -154,7 +154,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
       {:ok, _view, html} = live(conn, ~p"/invoices/new")
 
       assert html =~ "ABC Solutions Private Limited"
-      assert html =~ "27AABCA1234A1Z5"
+      assert html =~ "27AABCA1234A1ZJ"
     end
 
     test "the attachment control says it needs storage", %{conn: conn} do
@@ -589,7 +589,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
         })
 
       assert html =~ "V2V Technologies"
-      assert html =~ "27AAACP8542D1ZS"
+      assert html =~ "27AAACP8542D1ZI"
       assert html =~ "billing@v2v.in"
       assert html =~ "123 Business Park"
     end
@@ -627,7 +627,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
         "invoice" => valid_params(%{"client_id" => to_string(client.id), "client_gstin" => ""})
       })
 
-      assert has_element?(view, client_field("client_gstin", "27AAACP8542D1ZS"))
+      assert has_element?(view, client_field("client_gstin", "27AAACP8542D1ZI"))
       assert has_element?(view, client_field("client_pan", "AAACP8542D"))
     end
 
@@ -635,7 +635,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
       {:ok, view, _html} = live(conn, ~p"/invoices/new")
 
       view
-      |> form("#invoice-form", %{"invoice" => %{"client_gstin" => "29aabcu9603r1zm"}})
+      |> form("#invoice-form", %{"invoice" => %{"client_gstin" => "29aabcu9603r1zj"}})
       |> render_change()
 
       assert has_element?(view, client_field("client_pan", "AABCU9603R"))
@@ -647,7 +647,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
 
       view
       |> form("#invoice-form", %{
-        "invoice" => %{"client_gstin" => "29AABCU9603R1ZM", "client_pan" => "ZZZZZ9999Z"}
+        "invoice" => %{"client_gstin" => "29AABCU9603R1ZJ", "client_pan" => "ZZZZZ9999Z"}
       })
       |> render_change()
 
@@ -673,7 +673,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
       |> render_change(%{"_target" => ["invoice", "client_name"]})
 
       assert has_element?(view, client_field("client_name", "V2V Technologies"))
-      assert has_element?(view, client_field("client_gstin", "27AAACP8542D1ZS"))
+      assert has_element?(view, client_field("client_gstin", "27AAACP8542D1ZI"))
       assert has_element?(view, client_field("client_pan", "AAACP8542D"))
       assert has_element?(view, client_field("client_email", "billing@v2v.in"))
 
@@ -729,7 +729,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
 
       # The note explains an empty box; once something is typed it is in the way.
       view
-      |> form("#invoice-form", %{"invoice" => %{"client_gstin" => "29AABCU9603R1ZM"}})
+      |> form("#invoice-form", %{"invoice" => %{"client_gstin" => "29AABCU9603R1ZJ"}})
       |> render_change()
 
       refute has_element?(view, "#invoice-form p", "No GSTIN on file")
@@ -762,7 +762,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
 
       {:ok, view, _html} = live(conn, ~p"/invoices/#{invoice.id}/edit")
 
-      assert has_element?(view, client_field("client_gstin", "27AAACP8542D1ZS"))
+      assert has_element?(view, client_field("client_gstin", "27AAACP8542D1ZI"))
       assert has_element?(view, client_field("client_pan", "AAACP8542D"))
 
       # Offered, not written: opening the page changes nothing.
@@ -771,7 +771,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
       view |> form("#invoice-form") |> render_submit()
 
       saved = Invoices.get_invoice!(invoice.id)
-      assert saved.client_gstin == "27AAACP8542D1ZS"
+      assert saved.client_gstin == "27AAACP8542D1ZI"
       assert saved.client_pan == "AAACP8542D"
     end
 
@@ -791,14 +791,14 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
         Invoices.create_invoice(
           valid_params(%{
             "client_id" => to_string(client.id),
-            "client_gstin" => "29AABCU9603R1ZM",
+            "client_gstin" => "29AABCU9603R1ZJ",
             "client_pan" => "AABCU9603R"
           })
         )
 
       {:ok, view, _html} = live(conn, ~p"/invoices/#{invoice.id}/edit")
 
-      assert has_element?(view, client_field("client_gstin", "29AABCU9603R1ZM"))
+      assert has_element?(view, client_field("client_gstin", "29AABCU9603R1ZJ"))
       assert has_element?(view, client_field("client_pan", "AABCU9603R"))
     end
 
@@ -1012,7 +1012,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
         Clients.create_client(%{
           "client_type" => "Registered Business",
           "name" => "Acme Traders",
-          "gstin" => "27AAACP8542D1ZS",
+          "gstin" => "27AAACP8542D1ZI",
           "phone" => "9876543210",
           "credit_limit" => limit,
           "billing_line1" => "1 Road",

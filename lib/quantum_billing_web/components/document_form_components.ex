@@ -248,7 +248,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
       field={@form[:client_gstin]}
       label="GSTIN"
       layout="row"
-      placeholder="27AABCA1234A1Z5"
+      placeholder="27AABCA1234A1ZJ"
       hint={
         cond do
           @form[:client_gstin].value not in [nil, ""] -> nil

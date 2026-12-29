@@ -15,7 +15,7 @@ defmodule QuantumBillingWeb.EInvoiceControllerTest do
           "address" => "221B Example Street",
           "city" => "Mumbai",
           "pincode" => "400001",
-          "gstin" => "27AABCA1234A1Z5",
+          "gstin" => "27AABCA1234A1ZJ",
           "pan" => "AABCA1234A",
           "state" => "Maharashtra (27)"
         },
@@ -31,7 +31,7 @@ defmodule QuantumBillingWeb.EInvoiceControllerTest do
         "invoice_date" => Date.to_iso8601(~D[2026-04-18]),
         "place_of_supply" => "Maharashtra (27)",
         "client_name" => "Northwind Traders",
-        "client_gstin" => "27AAACN1234C1ZP",
+        "client_gstin" => "27AAACN1234C1Z3",
         "client_billing_address" => "14 Harbour Road",
         "client_city" => "Mumbai",
         "client_pincode" => "400002",

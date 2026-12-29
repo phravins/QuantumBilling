@@ -1506,7 +1506,7 @@ defmodule QuantumBillingWeb.SettingsLive do
       <.field
         field={f[:gstin]}
         label="GSTIN"
-        placeholder="27AABCA1234A1Z5"
+        placeholder="27AABCA1234A1ZJ"
         hint="15 characters. The PAN is embedded in it."
       /> <.field field={f[:trade_name]} label="Trade Name" />
       <.field field={f[:pan]} label="PAN" placeholder="AABCA1234A" />
@@ -1812,7 +1812,7 @@ defmodule QuantumBillingWeb.SettingsLive do
         <.field
           field={f[:ewb_transporter_id]}
           label="Default Transporter ID"
-          placeholder="27ABCDE1234F1Z5"
+          placeholder="27ABCDE1234F1Z0"
           hint="A 15-character GSTIN. Optional."
         />
         <.field

@@ -81,7 +81,7 @@ defmodule QuantumBilling.ApiFixtures do
       company_state: "Maharashtra (27)",
       client_state: "Karnataka (29)",
       client_name: "Acme India Pvt Ltd",
-      client_gstin: "27AAAAA0000A1Z5",
+      client_gstin: "27AAAAA0000A1Z2",
       taxable_value: 100_000,
       grand_total: 118_000,
       public_token: "tok_" <> Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false)

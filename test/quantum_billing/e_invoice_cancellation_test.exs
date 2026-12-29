@@ -12,7 +12,7 @@ defmodule QuantumBilling.EInvoiceCancellationTest do
         QuantumBilling.Settings.get_organization(),
         %{
           "company_name" => "Acme Solutions Pvt Ltd",
-          "gstin" => "27AABCU9603R1ZM",
+          "gstin" => "27AABCU9603R1ZN",
           "state" => "Maharashtra (27)",
           "city" => "Mumbai",
           "pincode" => "400001",
@@ -59,7 +59,7 @@ defmodule QuantumBilling.EInvoiceCancellationTest do
           "payment_terms" => "Net 15 Days",
           "place_of_supply" => "Maharashtra (27)",
           "client_name" => "Test Buyer Pvt Ltd",
-          "client_gstin" => "27AAACB2212R1ZU",
+          "client_gstin" => "27AAACB2212R1ZO",
           "client_email" => "buyer@example.com",
           "client_billing_address" => "456 Market St, Mumbai",
           "items" => %{
@@ -269,7 +269,7 @@ defmodule QuantumBilling.EInvoiceCancellationTest do
       assert {:ok, cancelled} =
                Invoices.cancel_e_invoice(registered, "3", "Order cancelled", user_id: user.id)
 
-      assert_received {:gstin_header, ["27AABCU9603R1ZM"]}
+      assert_received {:gstin_header, ["27AABCU9603R1ZN"]}
       assert cancelled.status == "Cancelled"
       assert cancelled.irn_cancelled_at == ~U[2026-03-01 10:00:00Z]
 

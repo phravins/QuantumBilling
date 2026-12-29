@@ -47,12 +47,12 @@ defmodule QuantumBilling.ClientsPageTest do
   defp outstanding_by_name(rows), do: Map.new(rows, &{&1.name, &1.outstanding})
 
   setup do
-    client_fixture(%{name: "Acme Corp", email: "hello@acme.test", gstin: "27AAACA1234A1Z5"})
+    client_fixture(%{name: "Acme Corp", email: "hello@acme.test", gstin: "27AAACA1234A1ZK"})
 
     client_fixture(%{
       name: "Globex Ltd",
       email: "ap@globex.test",
-      gstin: "27AAACN1234C1ZP",
+      gstin: "27AAACN1234C1Z3",
       status: "Inactive"
     })
 
@@ -60,7 +60,7 @@ defmodule QuantumBilling.ClientsPageTest do
       client_fixture(%{
         name: "Initech",
         email: "billing@initech.test",
-        gstin: "27AAACP8542D1ZS"
+        gstin: "27AAACP8542D1ZI"
       })
 
     invoice_fixture(initech, %{grand_total: 500_000})
@@ -80,7 +80,7 @@ defmodule QuantumBilling.ClientsPageTest do
 
   test "searches name, GSTIN and email" do
     assert length(Clients.page(search: "globex").rows) == 1
-    assert length(Clients.page(search: "27AAACA1234A1Z5").rows) == 1
+    assert length(Clients.page(search: "27AAACA1234A1ZK").rows) == 1
     assert length(Clients.page(search: "initech.test").rows) == 1
     assert length(Clients.page(search: "nobody").rows) == 0
   end

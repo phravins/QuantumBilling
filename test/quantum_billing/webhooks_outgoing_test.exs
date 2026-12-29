@@ -630,7 +630,7 @@ defmodule QuantumBilling.WebhooksOutgoingTest do
     end
 
     test "refused restores and purges send nothing" do
-      registered = %{"client_type" => "Registered Business", "gstin" => "27AABCA1234A1Z5"}
+      registered = %{"client_type" => "Registered Business", "gstin" => "27AABCA1234A1ZJ"}
 
       # A binned client whose GSTIN another client has taken since.
       {:ok, gstin_taken} = Clients.delete_client(client_fixture(registered))

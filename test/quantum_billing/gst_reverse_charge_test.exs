@@ -21,7 +21,7 @@ defmodule QuantumBilling.GSTReverseChargeTest do
   alias QuantumBilling.Settings
   alias QuantumBilling.Tax
 
-  @buyer_gstin "27AAACN1234B1Z2"
+  @buyer_gstin "27AAACN1234B1Z5"
 
   setup do
     {:ok, organization} =
@@ -32,7 +32,7 @@ defmodule QuantumBilling.GSTReverseChargeTest do
           "address" => "221B Example Street",
           "city" => "Mumbai",
           "pincode" => "400001",
-          "gstin" => "27AABCA1234A1Z5",
+          "gstin" => "27AABCA1234A1ZJ",
           "pan" => "AABCA1234A",
           "state" => "Maharashtra (27)"
         },

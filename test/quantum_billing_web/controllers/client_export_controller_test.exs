@@ -25,7 +25,7 @@ defmodule QuantumBillingWeb.ClientExportControllerTest do
           %{
             "client_type" => "Registered Business",
             "name" => "Acme Traders",
-            "gstin" => "27AABCA1234A1Z5",
+            "gstin" => "27AABCA1234A1ZJ",
             "pan" => "AABCA1234A",
             "email" => "billing@acme.in",
             "phone" => "9876543210",
@@ -66,7 +66,7 @@ defmodule QuantumBillingWeb.ClientExportControllerTest do
 
     assert [row] = export(conn, dir)
     assert row["Client name"] == "Acme Traders"
-    assert row["GSTIN"] == "27AABCA1234A1Z5"
+    assert row["GSTIN"] == "27AABCA1234A1ZJ"
     assert row["PAN"] == "AABCA1234A"
     assert row["Phone country code"] == "+91"
     assert row["Phone"] == "9876543210"
@@ -92,7 +92,7 @@ defmodule QuantumBillingWeb.ClientExportControllerTest do
     dormant =
       client(%{
         "name" => "Beta Stores",
-        "gstin" => "27AABCB1234B1Z5",
+        "gstin" => "27AABCB1234B1ZG",
         "pan" => "AABCB1234B",
         "phone" => "9000000001"
       })
@@ -110,7 +110,7 @@ defmodule QuantumBillingWeb.ClientExportControllerTest do
     gone =
       client(%{
         "name" => "Gone Ltd",
-        "gstin" => "27AABCG1234G1Z5",
+        "gstin" => "27AABCG1234G1Z1",
         "pan" => "AABCG1234G",
         "phone" => "9000000002"
       })
@@ -134,7 +134,7 @@ defmodule QuantumBillingWeb.ClientExportControllerTest do
 
     client(%{
       "name" => "Beta Stores",
-      "gstin" => "27AABCB1234B1Z5",
+      "gstin" => "27AABCB1234B1ZG",
       "pan" => "AABCB1234B",
       "phone" => "9000000001"
     })

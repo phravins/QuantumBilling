@@ -14,8 +14,18 @@ defmodule QuantumBilling.GSTTest do
 
   describe "valid_gstin?/1" do
     test "accepts a well-formed GSTIN" do
-      assert GST.valid_gstin?("27AABCA1234A1Z5")
-      assert GST.valid_gstin?("29AABCU9603R1ZM")
+      assert GST.valid_gstin?("27AABCA1234A1ZJ")
+      assert GST.valid_gstin?("29AABCU9603R1ZJ")
+    end
+
+    test "accepts real-world GSTINs with correct checksums" do
+      assert GST.valid_gstin?("27AAPFU0939F1ZV")
+      assert GST.valid_gstin?("07AAGFF2194N1Z1")
+    end
+
+    test "rejects a well-formed GSTIN with the wrong checksum character" do
+      refute GST.valid_gstin?("27AAPFU0939F1ZA")
+      refute GST.valid_gstin?("07AAGFF2194N1Z0")
     end
 
     test "rejects a sixteen-character GSTIN" do
@@ -32,10 +42,46 @@ defmodule QuantumBilling.GSTTest do
     end
   end
 
+  describe "checksum_char/1" do
+    test "computes the mod-36 checksum from the first 14 characters" do
+      assert GST.checksum_char("27AAPFU0939F1Z") == "V"
+      assert GST.checksum_char("07AAGFF2194N1Z") == "1"
+    end
+  end
+
+  describe "validate_gstin/3 checksum" do
+    test "accepts a correct checksum, lower-case and padded with spaces" do
+      cs = changeset(%{gstin: "  27aapfu0939f1zv "}) |> GST.validate_gstin(:gstin)
+      assert cs.valid?
+      assert get_change(cs, :gstin) == "27AAPFU0939F1ZV"
+    end
+
+    test "reports a clear error for a wrong checksum" do
+      cs = changeset(%{gstin: "27AAPFU0939F1ZA"}) |> GST.validate_gstin(:gstin)
+      assert %{gstin: [msg]} = errors(cs)
+      assert msg =~ "checksum"
+    end
+
+    test "a malformed GSTIN gets only the format error" do
+      cs = changeset(%{gstin: "27AAPFU0939F1X5"}) |> GST.validate_gstin(:gstin)
+      assert %{gstin: ["is not a valid GSTIN"]} = errors(cs)
+    end
+
+    test "PAN matching is unchanged" do
+      cs =
+        changeset(%{gstin: "27AAPFU0939F1ZV", pan: "ZZZZZ9999Z"})
+        |> GST.validate_gstin(:gstin)
+        |> GST.validate_gstin_matches_pan(:gstin, :pan)
+
+      assert %{pan: [msg]} = errors(cs)
+      assert msg =~ "AAPFU0939F"
+    end
+  end
+
   describe "pan_from_gstin/1" do
     test "extracts the embedded PAN" do
-      assert GST.pan_from_gstin("27AABCA1234A1Z5") == "AABCA1234A"
-      assert GST.pan_from_gstin("29AABCU9603R1ZM") == "AABCU9603R"
+      assert GST.pan_from_gstin("27AABCA1234A1ZJ") == "AABCA1234A"
+      assert GST.pan_from_gstin("29AABCU9603R1ZJ") == "AABCU9603R"
     end
 
     test "is nil for anything that is not a GSTIN" do
@@ -44,7 +90,7 @@ defmodule QuantumBilling.GSTTest do
     end
 
     test "what it extracts is itself a valid PAN" do
-      pan = GST.pan_from_gstin("27AABCA1234A1Z5")
+      pan = GST.pan_from_gstin("27AABCA1234A1ZJ")
 
       assert pan =~ ~r/^[A-Z]{5}\d{4}[A-Z]$/
     end
@@ -52,14 +98,14 @@ defmodule QuantumBilling.GSTTest do
 
   describe "validate_gstin/3" do
     test "accepts a valid GSTIN and upcases it" do
-      changeset = changeset(%{gstin: "27aabca1234a1z5"}) |> GST.validate_gstin(:gstin)
+      changeset = changeset(%{gstin: "27aabca1234a1zj"}) |> GST.validate_gstin(:gstin)
 
       assert changeset.valid?
-      assert get_change(changeset, :gstin) == "27AABCA1234A1Z5"
+      assert get_change(changeset, :gstin) == "27AABCA1234A1ZJ"
     end
 
     test "trims surrounding whitespace" do
-      changeset = changeset(%{gstin: "  27AABCA1234A1Z5  "}) |> GST.validate_gstin(:gstin)
+      changeset = changeset(%{gstin: "  27AABCA1234A1ZJ  "}) |> GST.validate_gstin(:gstin)
 
       assert changeset.valid?
     end
@@ -100,7 +146,7 @@ defmodule QuantumBilling.GSTTest do
   describe "validate_gstin_matches_pan/3" do
     test "accepts a PAN that matches the GSTIN" do
       changeset =
-        changeset(%{gstin: "27AABCA1234A1Z5", pan: "AABCA1234A"})
+        changeset(%{gstin: "27AABCA1234A1ZJ", pan: "AABCA1234A"})
         |> GST.validate_gstin(:gstin)
         |> GST.validate_pan(:pan)
         |> GST.validate_gstin_matches_pan(:gstin, :pan)
@@ -110,7 +156,7 @@ defmodule QuantumBilling.GSTTest do
 
     test "rejects a PAN that contradicts the GSTIN, naming the expected one" do
       changeset =
-        changeset(%{gstin: "27AABCA1234A1Z5", pan: "ZZZZZ9999Z"})
+        changeset(%{gstin: "27AABCA1234A1ZJ", pan: "ZZZZZ9999Z"})
         |> GST.validate_gstin(:gstin)
         |> GST.validate_pan(:pan)
         |> GST.validate_gstin_matches_pan(:gstin, :pan)
@@ -120,7 +166,7 @@ defmodule QuantumBilling.GSTTest do
     end
 
     test "stays quiet when only one of the two is given" do
-      assert changeset(%{gstin: "27AABCA1234A1Z5"})
+      assert changeset(%{gstin: "27AABCA1234A1ZJ"})
              |> GST.validate_gstin_matches_pan(:gstin, :pan)
              |> Map.get(:valid?)
 

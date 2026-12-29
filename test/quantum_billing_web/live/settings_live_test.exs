@@ -204,7 +204,7 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
       |> form("#settings-form", %{
         "organization" => %{
           "company_name" => "Acme Traders Private Limited",
-          "gstin" => "27AABCA1234A1Z5",
+          "gstin" => "27AABCA1234A1ZJ",
           "pan" => "AABCA1234A",
           "state" => "Maharashtra (27)"
         }
@@ -215,7 +215,7 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
       {:ok, _view, html} = live(conn, ~p"/settings/general")
 
       assert html =~ "Acme Traders Private Limited"
-      assert html =~ "27AABCA1234A1Z5"
+      assert html =~ "27AABCA1234A1ZJ"
       assert Settings.get_organization().company_name == "Acme Traders Private Limited"
     end
 
@@ -241,7 +241,7 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
         |> form("#settings-form", %{
           "organization" => %{
             "company_name" => "Acme",
-            "gstin" => "27AABCA1234A1Z5",
+            "gstin" => "27AABCA1234A1ZJ",
             "pan" => "ZZZZZ9999Z"
           }
         })

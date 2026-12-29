@@ -15,10 +15,10 @@ defmodule QuantumBillingWeb.API.CreditNotePDFTest do
       invoice_with_client(%{
         company_name: "Northwind Supplies",
         company_address: "10 Market Road, Mumbai",
-        company_gstin: "27AAACA1234A1Z5",
+        company_gstin: "27AAACA1234A1ZK",
         client_name: "Contoso Traders",
         client_billing_address: "21 Station Road, Pune",
-        client_gstin: "27AAAAA0000A1Z5",
+        client_gstin: "27AAAAA0000A1Z2",
         client_email: "billing@contoso.example",
         cgst_amount: 9_000,
         sgst_amount: 9_000
@@ -40,9 +40,9 @@ defmodule QuantumBillingWeb.API.CreditNotePDFTest do
     html = CreditNoteDocument.html(note)
     assert html =~ "Northwind Supplies"
     assert html =~ "10 Market Road, Mumbai"
-    assert html =~ "GSTIN 27AAACA1234A1Z5"
+    assert html =~ "GSTIN 27AAACA1234A1ZK"
     assert html =~ "Contoso Traders"
-    assert html =~ "GSTIN 27AAAAA0000A1Z5"
+    assert html =~ "GSTIN 27AAAAA0000A1Z2"
     assert html =~ ~r{CGST</th>\s*<td>₹0\.38</td>}
     assert html =~ ~r{SGST</th>\s*<td>₹0\.38</td>}
     refute html =~ "21 Station Road, Pune"
@@ -81,7 +81,7 @@ defmodule QuantumBillingWeb.API.CreditNotePDFTest do
         QuantumBilling.Settings.ensure_organization(),
         %{
           "company_name" => "Quantum Billing Tech",
-          "gstin" => "27AABCQ9999Q1Z5",
+          "gstin" => "27AABCQ9999Q1Z2",
           "pan" => "AABCQ9999Q",
           "state" => "Maharashtra (27)",
           "address" => "Unit 401, Tech Park"
@@ -93,7 +93,7 @@ defmodule QuantumBillingWeb.API.CreditNotePDFTest do
     {:ok, note} = CreditNotes.create_credit_note_for_invoice(invoice, %{"grand_total" => "100"})
 
     html = note.id |> CreditNotes.get_listed_credit_note() |> CreditNoteDocument.html()
-    refute html =~ "27AABCQ9999Q1Z5"
+    refute html =~ "27AABCQ9999Q1Z2"
   end
 
   test "formats a debit note with its invoice reference and all three currency places" do

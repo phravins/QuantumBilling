@@ -19,7 +19,7 @@ defmodule QuantumBilling.RecurringBillingTest do
           %{
             client_type: "Registered Business",
             name: "Acme Corp",
-            gstin: "27AAACA1234A1Z5",
+            gstin: "27AAACA1234A1ZK",
             phone: "9876543210",
             email: "billing@acme.test",
             billing_line1: "Main St",
@@ -120,7 +120,7 @@ defmodule QuantumBilling.RecurringBillingTest do
             "address" => "10 Example Road",
             "city" => "Mumbai",
             "pincode" => "400002",
-            "gstin" => "27AABCA1234A1Z5",
+            "gstin" => "27AABCA1234A1ZJ",
             "state" => "Maharashtra (27)"
           },
           :general

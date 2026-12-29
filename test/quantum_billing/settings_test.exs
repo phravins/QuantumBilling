@@ -90,13 +90,13 @@ defmodule QuantumBilling.SettingsTest do
                save(
                  %{
                    "company_name" => "Acme",
-                   "gstin" => "27aabca1234a1z5",
+                   "gstin" => "27aabca1234a1zj",
                    "pan" => "aabca1234a"
                  },
                  :general
                )
 
-      assert organization.gstin == "27AABCA1234A1Z5"
+      assert organization.gstin == "27AABCA1234A1ZJ"
       assert organization.pan == "AABCA1234A"
     end
 
@@ -108,7 +108,7 @@ defmodule QuantumBilling.SettingsTest do
     test "rejects a PAN that contradicts the GSTIN" do
       assert {:error, changeset} =
                save(
-                 %{"company_name" => "Acme", "gstin" => "27AABCA1234A1Z5", "pan" => "ZZZZZ9999Z"},
+                 %{"company_name" => "Acme", "gstin" => "27AABCA1234A1ZJ", "pan" => "ZZZZZ9999Z"},
                  :general
                )
 
@@ -369,7 +369,7 @@ defmodule QuantumBilling.SettingsTest do
       assert {:error, changeset} = save(%{"ewb_transporter_id" => "NOPE"}, :e_way_bill)
       assert %{ewb_transporter_id: [_]} = errors_on(changeset)
 
-      assert {:ok, _} = save(%{"ewb_transporter_id" => "27AABCA1234A1Z5"}, :e_way_bill)
+      assert {:ok, _} = save(%{"ewb_transporter_id" => "27AABCA1234A1ZJ"}, :e_way_bill)
     end
 
     test "rejects an unknown transport mode" do

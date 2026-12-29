@@ -81,7 +81,7 @@ defmodule QuantumBillingWeb.BusinessNewLive do
               <.field
                 field={@form[:gstin]}
                 label="GSTIN"
-                placeholder="27AABCA1234A1Z5"
+                placeholder="27AABCA1234A1ZJ"
                 hint="Optional. You can add it later in Settings."
               />
             </div>

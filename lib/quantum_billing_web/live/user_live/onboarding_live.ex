@@ -419,7 +419,7 @@ defmodule QuantumBillingWeb.OnboardingLive do
             field={@org_form[:gstin]}
             type="text"
             label="GSTIN"
-            placeholder="27AABCA1234A1Z5"
+            placeholder="27AABCA1234A1ZJ"
             class="w-full input font-mono uppercase"
           />
           <.input

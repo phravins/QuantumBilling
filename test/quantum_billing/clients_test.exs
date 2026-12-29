@@ -23,7 +23,7 @@ defmodule QuantumBilling.ClientsTest do
   defp registered(overrides \\ %{}) do
     attrs(
       Map.merge(
-        %{"client_type" => "Registered Business", "gstin" => "27AABCA1234A1Z5"},
+        %{"client_type" => "Registered Business", "gstin" => "27AABCA1234A1ZJ"},
         overrides
       )
     )
@@ -66,8 +66,8 @@ defmodule QuantumBilling.ClientsTest do
 
   describe "GSTIN validation" do
     test "accepts a valid one and upcases it" do
-      assert {:ok, client} = Clients.create_client(registered(%{"gstin" => "27aabca1234a1z5"}))
-      assert client.gstin == "27AABCA1234A1Z5"
+      assert {:ok, client} = Clients.create_client(registered(%{"gstin" => "27aabca1234a1zj"}))
+      assert client.gstin == "27AABCA1234A1ZJ"
     end
 
     test "rejects a malformed one" do
@@ -87,7 +87,7 @@ defmodule QuantumBilling.ClientsTest do
     test "rejects a state that contradicts the GSTIN's state code" do
       # 29 is Karnataka; the address says Maharashtra (27).
       assert {:error, changeset} =
-               Clients.create_client(registered(%{"gstin" => "29AABCU9603R1ZM"}))
+               Clients.create_client(registered(%{"gstin" => "29AABCU9603R1ZJ"}))
 
       assert %{billing_state: ["does not match the GSTIN's state code (29)"]} =
                errors_on(changeset)
@@ -96,7 +96,7 @@ defmodule QuantumBilling.ClientsTest do
     test "accepts a state that agrees with the GSTIN" do
       assert {:ok, _} =
                Clients.create_client(
-                 registered(%{"gstin" => "29AABCU9603R1ZM", "billing_state" => "Karnataka (29)"})
+                 registered(%{"gstin" => "29AABCU9603R1ZJ", "billing_state" => "Karnataka (29)"})
                )
     end
   end

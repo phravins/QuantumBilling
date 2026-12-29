@@ -50,7 +50,7 @@ defmodule QuantumBillingWeb.GSTOnlyVATTest do
     end
 
     test "still tracks the GST returns once a GSTIN is saved" do
-      registration = %{Settings.get_organization() | gstin: "27AAAAA0000A1Z5"}
+      registration = %{Settings.get_organization() | gstin: "27AAAAA0000A1Z2"}
 
       obligations = Compliance.tracked_obligations(~D[2026-11-11], registration)
       assert Enum.any?(obligations, &(&1.type == "GSTR-1"))
@@ -101,7 +101,7 @@ defmodule QuantumBillingWeb.GSTOnlyVATTest do
     end
 
     test "tracks no GST returns, even with a GSTIN left over" do
-      registration = %{Settings.get_organization() | gstin: "27AAAAA0000A1Z5"}
+      registration = %{Settings.get_organization() | gstin: "27AAAAA0000A1Z2"}
 
       assert Compliance.tracked_obligations(~D[2026-11-11], registration) == []
     end

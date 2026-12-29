@@ -13,7 +13,7 @@ defmodule QuantumBillingWeb.ClientPanelLiveTest do
       %{
         "client_type" => "Registered Business",
         "name" => "Acme Traders Private Limited",
-        "gstin" => "27AABCA1234A1Z5",
+        "gstin" => "27AABCA1234A1ZJ",
         "phone" => "9876543210",
         "email" => "billing@acme.in",
         "billing_line1" => "123 Business Park",
@@ -215,7 +215,7 @@ defmodule QuantumBillingWeb.ClientPanelLiveTest do
 
       assert_patch(view, ~p"/clients")
       assert [client] = Clients.list_clients()
-      assert client.gstin == "27AABCA1234A1Z5"
+      assert client.gstin == "27AABCA1234A1ZJ"
       assert client.status == "Active"
       refute has_element?(view, "#client-panel")
       assert render(view) =~ "Acme Traders Private Limited added."
@@ -277,7 +277,7 @@ defmodule QuantumBillingWeb.ClientPanelLiveTest do
     test "a GSTIN whose state code contradicts the address is refused", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/clients/new")
 
-      html = done_form(view, valid_params(%{"gstin" => "29AABCU9603R1ZM"}))
+      html = done_form(view, valid_params(%{"gstin" => "29AABCU9603R1ZJ"}))
 
       assert html =~ "does not match the GSTIN&#39;s state code"
       assert Clients.list_clients() == []
@@ -350,7 +350,7 @@ defmodule QuantumBillingWeb.ClientPanelLiveTest do
       html = change_form(view, valid_params(%{"gstin" => ""}))
 
       assert html =~ "is required for a Registered Business"
-      assert Clients.get_client(client.id).gstin == "27AABCA1234A1Z5"
+      assert Clients.get_client(client.id).gstin == "27AABCA1234A1ZJ"
       assert has_element?(view, "#client-save-status[data-status=invalid]")
     end
 

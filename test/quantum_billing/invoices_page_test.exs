@@ -40,7 +40,7 @@ defmodule QuantumBilling.InvoicesPageTest do
           invoice_number: "INV-#{String.pad_leading(to_string(n), 4, "0")}",
           invoice_date: Date.add(~D[2026-01-01], n),
           client_name: if(rem(n, 2) == 0, do: "Acme Corp", else: "Globex Ltd"),
-          client_gstin: if(rem(n, 2) == 0, do: "27AAACA1234A1Z5", else: "29AAACG5678B1Z2"),
+          client_gstin: if(rem(n, 2) == 0, do: "27AAACA1234A1ZK", else: "29AAACG5678B1ZK"),
           status: if(rem(n, 5) == 0, do: "Paid", else: "Draft"),
           grand_total: n * 100_000
         })
@@ -91,7 +91,7 @@ defmodule QuantumBilling.InvoicesPageTest do
     test "searches the number, the client and the GSTIN" do
       assert matches(search: "INV-0007") == 1
       assert matches(search: "globex") == 13
-      assert matches(search: "27AAACA1234A1Z5") == 12
+      assert matches(search: "27AAACA1234A1ZK") == 12
       assert matches(search: "nothing matches this") == 0
     end
 

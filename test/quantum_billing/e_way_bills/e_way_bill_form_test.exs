@@ -112,8 +112,8 @@ defmodule QuantumBilling.EWayBills.EWayBillFormTest do
         EWayBillForm.changeset(
           %EWayBillForm{},
           valid_attrs(%{
-            "from_gstin" => "27AABCA1234A1Z5",
-            "to_gstin" => "27AAACP8542D1ZS"
+            "from_gstin" => "27AABCA1234A1ZJ",
+            "to_gstin" => "27AAACP8542D1ZI"
           })
         )
 

@@ -185,7 +185,7 @@ defmodule QuantumBillingWeb.BusinessLocalDatesTest do
     {:ok, org} =
       Settings.update_section(
         Settings.get_organization(),
-        %{"gstin" => "27AABCA1234A1Z5", "company_name" => "Northwind Supply Co"},
+        %{"gstin" => "27AABCA1234A1ZJ", "company_name" => "Northwind Supply Co"},
         :general
       )
 

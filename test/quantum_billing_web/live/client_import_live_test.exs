@@ -13,10 +13,10 @@ defmodule QuantumBillingWeb.ClientImportLiveTest do
 
   @csv """
   Customer Name,GSTIN,Mobile,Email,Address,City,State,Pincode,Favourite colour
-  Acme Traders,33AAACA1234A1Z5,+91 98765 43210,accounts@acme.example,12 Anna Salai,Chennai,Tamil Nadu,600018,Blue
+  Acme Traders,33AAACA1234A1ZR,+91 98765 43210,accounts@acme.example,12 Anna Salai,Chennai,Tamil Nadu,600018,Blue
   Beta Stores,,09000000001,,4 MG Road,Bengaluru,karnataka,560001,Red
   Broken Co,,123,,1 Main Rd,Pune,Maharashtra,4110,Green
-  Acme Traders Copy,33AAACA1234A1Z5,9000000002,,12 Anna Salai,Chennai,Tamil Nadu,600018,
+  Acme Traders Copy,33AAACA1234A1ZR,9000000002,,12 Anna Salai,Chennai,Tamil Nadu,600018,
   """
 
   defp upload(view, name, content) do
@@ -68,8 +68,8 @@ defmodule QuantumBillingWeb.ClientImportLiveTest do
 
     # Rows 2 and 5 share a GSTIN; the sample shows it once.
     gstin_sample = view |> element("#import-column-1") |> render() |> text()
-    assert gstin_sample =~ "33AAACA1234A1Z5"
-    refute gstin_sample =~ ~r/33AAACA1234A1Z5.*33AAACA1234A1Z5/s
+    assert gstin_sample =~ "33AAACA1234A1ZR"
+    refute gstin_sample =~ ~r/33AAACA1234A1ZR.*33AAACA1234A1ZR/s
   end
 
   test "won't go on until every required field has a column", %{conn: conn} do

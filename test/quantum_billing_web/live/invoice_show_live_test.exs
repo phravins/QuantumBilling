@@ -14,7 +14,7 @@ defmodule QuantumBillingWeb.InvoiceShowLiveTest do
         Settings.get_organization(),
         %{
           "company_name" => "ABC Solutions Private Limited",
-          "gstin" => "27AABCA1234A1Z5",
+          "gstin" => "27AABCA1234A1ZJ",
           "pan" => "AABCA1234A",
           "state" => "Maharashtra (27)",
           "address" => "123 Business Park\nAndheri East, Mumbai"
@@ -30,7 +30,7 @@ defmodule QuantumBillingWeb.InvoiceShowLiveTest do
           "payment_terms" => "Net 15 Days",
           "place_of_supply" => "Maharashtra (27)",
           "client_name" => "V2V Technologies",
-          "client_gstin" => "27AAACP8542D1ZS",
+          "client_gstin" => "27AAACP8542D1ZI",
           "client_email" => "billing@v2v.in",
           "client_billing_address" => "123 Business Park\nMumbai",
           "remarks" => "Thanks for your business",
@@ -137,9 +137,9 @@ defmodule QuantumBillingWeb.InvoiceShowLiveTest do
       {:ok, view, html} = live(conn, ~p"/invoices/#{invoice.id}")
 
       assert html =~ "ABC Solutions Private Limited"
-      assert html =~ "27AABCA1234A1Z5"
+      assert html =~ "27AABCA1234A1ZJ"
       assert has_element?(view, "#invoice-document", "V2V Technologies")
-      assert html =~ "27AAACP8542D1ZS"
+      assert html =~ "27AAACP8542D1ZI"
     end
 
     test "lists every line item", %{conn: conn} do

@@ -23,7 +23,7 @@ defmodule QuantumBillingWeb.EWayBillDocumentTest do
           "address" => "221B Example Street",
           "city" => "Mumbai",
           "pincode" => "400001",
-          "gstin" => "27AABCA1234A1Z5",
+          "gstin" => "27AABCA1234A1ZJ",
           "pan" => "AABCA1234A",
           "state" => "Maharashtra (27)"
         },
@@ -43,7 +43,7 @@ defmodule QuantumBillingWeb.EWayBillDocumentTest do
         "client_city" => "Nagpur",
         "client_state" => place_of_supply,
         "client_pincode" => "440001",
-        "client_gstin" => "27AAACP8542D1ZS",
+        "client_gstin" => "27AAACP8542D1ZI",
         "items" => %{
           "0" => %{
             "description" => "Wireless keyboard",

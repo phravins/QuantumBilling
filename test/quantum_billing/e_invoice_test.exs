@@ -18,7 +18,7 @@ defmodule QuantumBilling.EInvoiceTest do
           "address" => "221B Example Street\nAndheri East",
           "city" => "Mumbai",
           "pincode" => "400001",
-          "gstin" => "27AABCA1234A1Z5",
+          "gstin" => "27AABCA1234A1ZJ",
           "pan" => "AABCA1234A",
           "state" => "Maharashtra (27)"
         },
@@ -49,7 +49,7 @@ defmodule QuantumBilling.EInvoiceTest do
             "invoice_date" => Date.to_iso8601(~D[2026-04-18]),
             "place_of_supply" => "Maharashtra (27)",
             "client_name" => "Northwind Traders",
-            "client_gstin" => "27AAACN1234C1ZP",
+            "client_gstin" => "27AAACN1234C1Z3",
             "client_state" => "Maharashtra (27)",
             "client_billing_address" => "14 Harbour Road\nColaba",
             "client_city" => "Mumbai",
@@ -237,7 +237,7 @@ defmodule QuantumBilling.EInvoiceTest do
       tree = tree(invoice())
 
       assert text(tree, ["TranDtls", "SupTyp"]) == "B2B"
-      assert text(tree, ["BuyerDtls", "Gstin"]) == "27AAACN1234C1ZP"
+      assert text(tree, ["BuyerDtls", "Gstin"]) == "27AAACN1234C1Z3"
     end
 
     test "domestic consumers cannot request an IRN" do
@@ -293,7 +293,7 @@ defmodule QuantumBilling.EInvoiceTest do
     test "the seller comes from the organisation, split into its parts" do
       tree = tree(invoice())
 
-      assert text(tree, ["SellerDtls", "Gstin"]) == "27AABCA1234A1Z5"
+      assert text(tree, ["SellerDtls", "Gstin"]) == "27AABCA1234A1ZJ"
       assert text(tree, ["SellerDtls", "LglNm"]) == "Acme Traders Private Limited"
       assert text(tree, ["SellerDtls", "Addr1"]) == "221B Example Street"
       assert text(tree, ["SellerDtls", "Addr2"]) == "Andheri East"
@@ -513,12 +513,12 @@ defmodule QuantumBilling.EInvoiceTest do
       tree = tree(invoice)
 
       assert text(tree, ["TranDtls", "SupTyp"]) == "B2B"
-      assert text(tree, ["BuyerDtls", "Gstin"]) == "27AAACN1234C1ZP"
+      assert text(tree, ["BuyerDtls", "Gstin"]) == "27AAACN1234C1Z3"
       refute "ExpDtls" in names(tree)
 
       json = EInvoice.to_json(invoice)
       assert json["TranDetails"]["SupTyp"] == "B2B"
-      assert json["BuyerDetails"]["Gstin"] == "27AAACN1234C1ZP"
+      assert json["BuyerDetails"]["Gstin"] == "27AAACN1234C1Z3"
       refute Map.has_key?(json, "ExpDetails")
     end
 
@@ -683,7 +683,7 @@ defmodule QuantumBilling.EInvoiceTest do
     test "is the one saved on the invoice, when Settings still holds it", %{
       organization: organization
     } do
-      assert {:ok, "27AABCA1234A1Z5"} = EInvoice.registration_gstin(invoice(), organization)
+      assert {:ok, "27AABCA1234A1ZJ"} = EInvoice.registration_gstin(invoice(), organization)
     end
 
     test "is refused when the invoice was issued without one", %{organization: organization} do
@@ -695,11 +695,11 @@ defmodule QuantumBilling.EInvoiceTest do
     end
 
     test "is refused when Settings now holds a different GSTIN", %{organization: organization} do
-      invoice = %{invoice() | company_gstin: "29AAACI4166L1ZB"}
+      invoice = %{invoice() | company_gstin: "29AAACI4166L1Z8"}
 
       assert {:error, message} = EInvoice.registration_gstin(invoice, organization)
-      assert message =~ "issued under GSTIN 29AAACI4166L1ZB"
-      assert message =~ "now 27AABCA1234A1Z5"
+      assert message =~ "issued under GSTIN 29AAACI4166L1Z8"
+      assert message =~ "now 27AABCA1234A1ZJ"
     end
   end
 
