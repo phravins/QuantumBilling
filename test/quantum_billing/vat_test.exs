@@ -14,6 +14,7 @@ defmodule QuantumBilling.VATTest do
   alias QuantumBilling.Clients
   alias QuantumBilling.CreditNotes
   alias QuantumBilling.Invoices
+  alias QuantumBilling.Recurring
   alias QuantumBilling.Invoices.InvoiceItem
   alias QuantumBilling.Reports
   alias QuantumBilling.Settings
@@ -256,6 +257,39 @@ defmodule QuantumBilling.VATTest do
         create_invoice!([line(rate("Standard 5%"), "1000")], %{"reverse_charge" => "true"})
 
       assert invoice.reverse_charge
+      assert invoice.vat_amount == 0
+      assert invoice.grand_total == 100_000
+      assert [%{"name" => "Reverse charge"}] = invoice.tax_breakdown
+    end
+
+    test "a recurring reverse-charge profile generates an invoice with no VAT" do
+      {:ok, client} = Clients.create_client(@client)
+      standard = rate("Standard 5%")
+
+      {:ok, profile} =
+        Recurring.create_profile(%{
+          title: "VAT reverse-charge retainer",
+          frequency: "Monthly",
+          next_run_date: Date.utc_today(),
+          client_id: client.id,
+          reverse_charge: true,
+          items_json:
+            Jason.encode!([
+              %{
+                "description" => "Consulting",
+                "quantity" => 1,
+                "unit" => "Nos",
+                "rate" => 1_000,
+                "tax_rate_id" => to_string(standard.id),
+                "position" => 1
+              }
+            ])
+        })
+
+      assert {:ok, invoice} = Recurring.process_profile(profile, Date.utc_today())
+
+      assert invoice.reverse_charge
+      assert invoice.tax_regime == "vat"
       assert invoice.vat_amount == 0
       assert invoice.grand_total == 100_000
       assert [%{"name" => "Reverse charge"}] = invoice.tax_breakdown

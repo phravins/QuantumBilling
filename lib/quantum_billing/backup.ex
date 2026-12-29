@@ -149,8 +149,12 @@ defmodule QuantumBilling.Backup do
 
   # deleted_at travels with the backup so binned records stay in the Bin.
   @profile_fields ~w(id title frequency next_run_date billing_day status auto_send_email client_id
+ feat/120-recurring-reverse-charge
+                     items_json reverse_charge deleted_at custom_fields)a
+
                      items_json consecutive_failures last_failed_at last_failure_reason
                      deleted_at custom_fields)a
+
 
   @reverse_charge_fields ~w(rc_cgst_amount rc_sgst_amount rc_igst_amount rc_cess_amount
                             rc_tax_amount)a
@@ -918,6 +922,16 @@ defmodule QuantumBilling.Backup do
   defp fill_legacy_defaults(CreditNote, %{note_date: nil} = row),
     do: %{row | note_date: QuantumBilling.Compliance.local_date()}
 
+ feat/120-recurring-reverse-charge
+  defp fill_legacy_defaults(RecurringProfile, row) do
+    row =
+      if is_nil(row.billing_day) and match?(%Date{}, row.next_run_date),
+        do: %{row | billing_day: row.next_run_date.day},
+        else: row
+
+    if is_nil(row.reverse_charge), do: %{row | reverse_charge: false}, else: row
+  end
+
   # Older backups do not contain failure tracking. Treat those profiles as
   # manual pauses, while preserving the existing billing-day fallback.
   defp fill_legacy_defaults(RecurringProfile, row) do
@@ -936,6 +950,7 @@ defmodule QuantumBilling.Backup do
          %{repeat_anchor_day: nil, due_date: %Date{day: day}} = row
        ),
        do: %{row | repeat_anchor_day: day}
+
 
   defp fill_legacy_defaults(_schema, row), do: row
 

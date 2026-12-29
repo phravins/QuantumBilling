@@ -268,6 +268,7 @@ defmodule QuantumBillingWeb.RecurringLiveTest do
 
     assert html =~ "New retainer"
     assert html =~ "Quarterly"
+    assert html =~ "Reverse charge"
   end
 
   test "requires authentication" do
