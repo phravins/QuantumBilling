@@ -1,8 +1,8 @@
 defmodule QuantumBillingWeb.CommunityLive do
   @moduledoc """
   The Community page: a wall of the people who built QuantumBilling, then
-  where to follow it, who stands behind the project and how to take part,
-  each as a row-like card that opens in a new tab.
+  where to follow it and how to take part, each as a row-like card that
+  opens in a new tab.
 
   Contributors come from `QuantumBilling.GitHub`, loaded after the page shows
   so a slow or unreachable GitHub never delays it. Avatars arrive as `data:`
@@ -14,8 +14,6 @@ defmodule QuantumBillingWeb.CommunityLive do
 
   alias QuantumBilling.GitHub
 
-  @osworks_url "https://osworks.in"
-
   # Enough empty circles to fill the banner on a wide screen; the rest clip.
   @wall_slots 220
 
@@ -25,7 +23,6 @@ defmodule QuantumBillingWeb.CommunityLive do
      socket
      |> assign(:page_title, "Community")
      |> assign(:repo_url, GitHub.repo_url())
-     |> assign(:osworks_url, @osworks_url)
      |> assign(:wall_slots, @wall_slots)
      |> assign_async(:contributors, fn ->
        case GitHub.contributors() do
@@ -167,18 +164,6 @@ defmodule QuantumBillingWeb.CommunityLive do
         </.community_section>
 
         <.community_section
-          id="community-osworks-section"
-          title="Built by OSWORKS"
-          text="QuantumBilling is a community-driven, open-source project under OSWORKS."
-        >
-          <.community_card id="community-osworks" href={@osworks_url} label="Visit OSWORKS">
-            <:mark>
-              <QuantumBillingWeb.OSWorks.mark id="community-osworks-mark" class="size-4" />
-            </:mark>
-          </.community_card>
-        </.community_section>
-
-        <.community_section
           id="community-involved"
           title="Get involved"
           text="Report a bug, suggest a feature or send a pull request. Everyone is welcome."
@@ -244,9 +229,8 @@ defmodule QuantumBillingWeb.CommunityLive do
   attr :icon, :string, default: nil
   attr :icon_class, :string, default: "text-base-content/60"
   attr :class, :any, default: nil
-  slot :mark, doc: "a custom mark in place of the icon"
 
-  # A one-line card: mark, label, and a chevron that nudges right on hover.
+  # A one-line card: icon, label, and a chevron that nudges right on hover.
   defp community_card(assigns) do
     ~H"""
     <.link
@@ -263,8 +247,7 @@ defmodule QuantumBillingWeb.CommunityLive do
       ]}
     >
       <span class="flex size-5 shrink-0 items-center justify-center">
-        {render_slot(@mark)}
-        <.icon :if={@mark == [] and @icon} name={@icon} class={["size-4", @icon_class]} />
+        <.icon :if={@icon} name={@icon} class={["size-4", @icon_class]} />
       </span>
       <span class="min-w-0 flex-1 truncate">{@label}</span>
       <.icon

@@ -34,8 +34,8 @@ defmodule QuantumBillingWeb.UserLive.AuthUITest do
       {:ok, view, html} = live(conn, ~p"/users/register")
 
       assert html =~ "QuantumBilling"
-      # the OSWORKS credit sits at the foot of every auth screen
-      assert has_element?(view, "#osworks-credit[href='https://osworks.in'] #osworks-mark")
+      # no OSWORKS name or link on the auth screens
+      refute html =~ ~r/osworks/i
       # the app shell's sidebar links must not leak onto the auth screens
       refute html =~ ~s(href="/invoices")
       refute html =~ "Need Help?"
