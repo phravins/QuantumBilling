@@ -144,8 +144,9 @@ defmodule QuantumBilling.EInvoice do
   @doc """
   The GSTIN a live IRN request is made under: the one saved on the invoice.
 
-  Refused when the invoice was issued without a valid GSTIN, or under one that
-  no longer matches Settings, which the payload sends as the seller. There is
+  Refused when the invoice was issued without a GSTIN, under one that is not
+  valid (a typing mistake fails the check character), or under one that no
+  longer matches Settings, which the payload sends as the seller. There is
   no fallback: registering under any other GSTIN would file the supply for
   someone else.
   """
@@ -153,10 +154,16 @@ defmodule QuantumBilling.EInvoice do
           {:ok, String.t()} | {:error, String.t()}
   def registration_gstin(%Invoice{company_gstin: gstin}, %Organization{} = organization) do
     cond do
-      not GST.valid_gstin?(gstin) ->
+      not present?(gstin) ->
         {:error,
          "This invoice was issued without your GSTIN, so it can't be registered with the IRP. " <>
            "Add your GSTIN in Settings → General, then issue a new invoice."}
+
+      not GST.valid_gstin?(gstin) ->
+        {:error,
+         "This invoice was issued under GSTIN #{gstin}, which is not a valid GSTIN, so it " <>
+           "can't be registered with the IRP. Check it for typing mistakes, correct it in " <>
+           "Settings → General, then issue a new invoice."}
 
       gstin != organization.gstin ->
         {:error,

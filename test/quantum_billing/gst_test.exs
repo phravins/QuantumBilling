@@ -47,6 +47,18 @@ defmodule QuantumBilling.GSTTest do
       assert GST.checksum_char("27AAPFU0939F1Z") == "V"
       assert GST.checksum_char("07AAGFF2194N1Z") == "1"
     end
+
+    test "reads lower-case letters as upper-case" do
+      assert GST.checksum_char("27aapfu0939f1z") == "V"
+    end
+
+    test "gives nil instead of raising for input it can't read" do
+      # Too short, a character outside 0-9/A-Z, a multi-byte character, not a string.
+      assert GST.checksum_char("27AAPFU0939F1") == nil
+      assert GST.checksum_char("27AAPFU0939F-Z") == nil
+      assert GST.checksum_char("27AAPFU0939FéZ") == nil
+      assert GST.checksum_char(nil) == nil
+    end
   end
 
   describe "validate_gstin/3 checksum" do

@@ -40,19 +40,36 @@ defmodule QuantumBilling.GST do
   @doc """
   The checksum character for the first 14 characters of a GSTIN (the
   mod-36 algorithm), e.g. `checksum_char("27AAPFU0939F1Z")` gives `"V"`.
-  """
-  def checksum_char(<<body::binary-size(14), _rest::binary>>) do
-    sum =
-      body
-      |> String.to_charlist()
-      |> Enum.with_index()
-      |> Enum.reduce(0, fn {char, index}, acc ->
-        product = Map.fetch!(@checksum_values, char) * if(rem(index, 2) == 0, do: 1, else: 2)
-        acc + div(product, 36) + rem(product, 36)
-      end)
 
-    <<Enum.at(@checksum_chars, rem(36 - rem(sum, 36), 36))>>
+  Lower-case letters count as upper-case. Gives `nil` for anything shorter
+  than 14 characters, or with a character other than a letter or digit in
+  those 14, rather than raising.
+  """
+  @spec checksum_char(term()) :: String.t() | nil
+  def checksum_char(<<body::binary-size(14), _rest::binary>>) do
+    body
+    |> :binary.bin_to_list()
+    |> Enum.with_index()
+    |> Enum.reduce_while(0, fn {byte, index}, sum ->
+      case Map.fetch(@checksum_values, ascii_upcase(byte)) do
+        {:ok, value} ->
+          product = value * if(rem(index, 2) == 0, do: 1, else: 2)
+          {:cont, sum + div(product, 36) + rem(product, 36)}
+
+        :error ->
+          {:halt, nil}
+      end
+    end)
+    |> checksum_for_sum()
   end
+
+  def checksum_char(_gstin), do: nil
+
+  defp checksum_for_sum(nil), do: nil
+  defp checksum_for_sum(sum), do: <<Enum.at(@checksum_chars, rem(36 - rem(sum, 36), 36))>>
+
+  defp ascii_upcase(byte) when byte in ?a..?z, do: byte - (?a - ?A)
+  defp ascii_upcase(byte), do: byte
 
   defp checksum_ok?(gstin), do: checksum_char(gstin) == binary_part(gstin, 14, 1)
 
