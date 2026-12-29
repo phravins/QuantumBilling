@@ -9,14 +9,20 @@ defmodule QuantumBillingWeb.InvoiceDoc.PDF do
   """
 
   require Logger
+  alias QuantumBillingWeb.InvoiceDoc.PDF.RenderSlots
 
   @candidates ~w(chromium chromium-browser google-chrome google-chrome-stable chrome)
 
   @doc """
   Renders `html` to a PDF binary.
 
+fix/email-pdf-wait
+  Returns `{:ok, pdf}` or `{:error, reason}`: `:no_renderer`, `:busy`, `:timeout` or
+  `{:exit, status, output}`. Options: `:wait` in ms (default 0) and `:timeout` in ms (default 20,000).
+
   Returns `{:ok, pdf}` or `{:error, reason}` for setup, renderer or output failures.
   Option: `:timeout` in ms (default 20,000).
+
   """
   def render(html, opts \\ []) when is_binary(html) do
     case executable() do
@@ -24,6 +30,38 @@ defmodule QuantumBillingWeb.InvoiceDoc.PDF do
         {:error, :no_renderer}
 
       binary ->
+ fix/email-pdf-wait
+        wait = Keyword.get(opts, :wait, 0)
+
+        case RenderSlots.acquire(wait) do
+          {:ok, token} ->
+            try do
+              timeout = Keyword.get(opts, :timeout, 20_000)
+
+              directory =
+                Path.join(System.tmp_dir!(), "qb-pdf-#{System.unique_integer([:positive])}")
+
+              File.mkdir_p!(directory)
+
+              try do
+                source = Path.join(directory, "invoice.html")
+                output = Path.join(directory, "invoice.pdf")
+                File.write!(source, html)
+
+                case run(binary, source, output, directory, timeout) do
+                  :ok -> read_output(output)
+                  {:error, reason} -> {:error, reason}
+                end
+              after
+                File.rm_rf(directory)
+              end
+            after
+              RenderSlots.release(token)
+            end
+
+          {:error, :busy} ->
+            {:error, :busy}
+
         timeout = Keyword.get(opts, :timeout, 20_000)
 
         directory =
@@ -41,6 +79,7 @@ defmodule QuantumBillingWeb.InvoiceDoc.PDF do
           after
             File.rm_rf(directory)
           end
+
         end
     end
   end
