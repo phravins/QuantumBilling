@@ -3,6 +3,8 @@ defmodule QuantumBillingWeb.UserLive.SettingsTest do
 
   alias QuantumBilling.Accounts
   alias QuantumBilling.Accounts.TwoFactor
+  alias QuantumBilling.Businesses
+  alias QuantumBilling.Repo
   import Phoenix.LiveViewTest
   import QuantumBilling.AccountsFixtures
   import Swoosh.TestAssertions
@@ -544,6 +546,124 @@ defmodule QuantumBillingWeb.UserLive.SettingsTest do
       assert path == ~p"/users/log-in"
       assert %{"error" => message} = flash
       assert message == "You must log in to access this page."
+    end
+  end
+
+  describe "delete account" do
+    test "shows the section, export note and 2FA field when enabled", %{conn: conn} do
+      user = user_fixture() |> set_password()
+
+      {:ok, lv, html} =
+        conn |> log_in_user(user) |> live(~p"/users/settings")
+
+      assert html =~ "Delete account"
+      assert html =~ "Settings → Backup"
+      assert html =~ "API keys you created keep working"
+      assert has_element?(lv, "#delete-account-form")
+      assert has_element?(lv, "#delete_account_password")
+      refute has_element?(lv, "#delete_account_totp_code")
+    end
+
+    test "asks for a 2FA code when two-factor is on", %{conn: conn} do
+      user = user_fixture() |> set_password() |> enrol_two_factor()
+
+      {:ok, lv, _html} = conn |> log_in_user(user) |> live(~p"/users/settings")
+
+      assert has_element?(lv, "#delete_account_totp_code")
+    end
+
+    test "deletes the account after password confirmation and signs out", %{conn: conn} do
+      user = user_fixture() |> set_password()
+
+      {:ok, lv, _html} =
+        conn |> log_in_user(user) |> live(~p"/users/settings")
+
+      lv
+      |> form("#delete-account-form", %{
+        "delete_account" => %{"password" => valid_user_password()}
+      })
+      |> render_submit()
+
+      assert_redirect(lv, ~p"/")
+      refute Accounts.get_user(user.id)
+    end
+
+    test "shows an error for a wrong password and keeps the account", %{conn: conn} do
+      user = user_fixture() |> set_password()
+
+      {:ok, lv, _html} =
+        conn |> log_in_user(user) |> live(~p"/users/settings")
+
+      html =
+        lv
+        |> form("#delete-account-form", %{
+          "delete_account" => %{"password" => "wrong-password"}
+        })
+        |> render_submit()
+
+      assert html =~ "That password is not correct"
+      assert Accounts.get_user(user.id)
+    end
+
+    test "shows an error for a wrong 2FA code and keeps the account", %{conn: conn} do
+      user = user_fixture() |> set_password() |> enrol_two_factor()
+
+      {:ok, lv, _html} =
+        conn |> log_in_user(user) |> live(~p"/users/settings")
+
+      html =
+        lv
+        |> form("#delete-account-form", %{
+          "delete_account" => %{
+            "password" => valid_user_password(),
+            "totp_code" => "000000"
+          }
+        })
+        |> render_submit()
+
+      assert html =~ "not valid"
+      assert Accounts.get_user(user.id)
+    end
+
+    test "lists businesses that block a sole owner and links to their team page", %{conn: conn} do
+      business = Businesses.default!()
+      owner = user_fixture() |> set_password()
+      {:ok, _membership} = Accounts.set_role(business, owner, "owner")
+
+      {:ok, lv, html} = conn |> log_in_user(owner) |> live(~p"/users/settings")
+
+      assert html =~ "You are the only owner"
+      assert html =~ business.name
+      assert has_element?(lv, "#blocking-business-team-#{business.id}[href=\"/settings/team\"]")
+
+      html =
+        lv
+        |> form("#delete-account-form", %{
+          "delete_account" => %{"password" => valid_user_password()}
+        })
+        |> render_submit()
+
+      assert html =~ "only owner"
+      assert Accounts.get_user(owner.id)
+    end
+
+    test "lists calendar connections the user set up before deletion", %{conn: conn} do
+      user = user_fixture() |> set_password()
+      business = Businesses.default!()
+
+      Repo.with_business(business, fn ->
+        Repo.insert!(%QuantumBilling.Calendars.Connection{
+          provider: "google",
+          connected_by_id: user.id,
+          secret: "refresh-token"
+        })
+      end)
+
+      {:ok, _lv, html} = conn |> log_in_user(user) |> live(~p"/users/settings")
+
+      assert html =~ "Google Calendar"
+      assert html =~ business.name
+      assert html =~ "Disconnect it first"
     end
   end
 end

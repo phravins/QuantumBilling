@@ -1,11 +1,14 @@
 defmodule QuantumBilling.AccountsTest do
   use QuantumBilling.DataCase
 
-  alias QuantumBilling.Accounts
-  alias QuantumBilling.Businesses
+  alias QuantumBilling.{Accounts, Audit, Businesses, Mail, Notifications}
+  alias QuantumBilling.Accounts.{Invitation, Scope, TwoFactor, User, UserToken}
+  alias QuantumBilling.Audit.AuditLog
+  alias QuantumBilling.Businesses.Membership
+  alias QuantumBilling.Calendars.Connection
+  alias QuantumBilling.Notifications.Notification
 
   import QuantumBilling.AccountsFixtures
-  alias QuantumBilling.Accounts.{User, UserToken}
 
   describe "get_user_by_email/1" do
     test "does not return the user if the email does not exist" do
@@ -758,6 +761,210 @@ defmodule QuantumBilling.AccountsTest do
   describe "inspect/2 for the User module" do
     test "does not include password" do
       refute inspect(%User{password: "123456"}) =~ "password: \"123456\""
+    end
+  end
+
+  describe "delete_user/3" do
+    defp two_factor_user do
+      user = user_fixture() |> set_password()
+      {:ok, pending} = TwoFactor.start_enrolment(user)
+      code = NimbleTOTP.verification_code(pending.totp_secret)
+      {:ok, confirmed, codes} = TwoFactor.confirm_enrolment(pending, code)
+      {confirmed, codes}
+    end
+
+    test "deletes the account, its sessions and personal data, and audits each business without identity" do
+      business1 = Businesses.default!()
+      owner = owner_fixture()
+      user = user_fixture() |> set_password()
+
+      {:ok, business2} = Businesses.create(owner, %{"name" => "Second Firm"})
+      {:ok, _membership} = Businesses.put_membership(user, business2, "staff")
+
+      token = Accounts.generate_user_session_token(user)
+      topic = "users_sessions:#{Base.url_encode64(token)}"
+      Phoenix.PubSub.subscribe(QuantumBilling.PubSub, topic)
+
+      {:ok, notification} =
+        Notifications.notify(%{kind: "system", title: "Your reminder", recipient_id: user.id})
+
+      {_raw, invitation_changeset} = Invitation.build(user.email, "staff", owner, business2)
+      {:ok, invitation} = Repo.insert(invitation_changeset)
+      {_raw, other_changeset} = Invitation.build("other@example.com", "staff", owner, business2)
+      {:ok, other_invitation} = Repo.insert(other_changeset)
+
+      mail_ids =
+        Enum.map([business1, business2], fn business ->
+          Repo.with_business(business, fn ->
+            {:ok, old_entry} =
+              Audit.log_event(:member_removed, "User", user.id,
+                user_id: user.id,
+                label: user.email,
+                details: %{"email" => user.email, "actor" => user.email, "role" => "staff"}
+              )
+
+            {:ok, account_mail} =
+              Mail.record_queued(%{to_email: user.email, kind: "account", subject: "Account"})
+
+            {:ok, invoice_mail} =
+              Mail.record_queued(%{to_email: user.email, kind: "invoice", subject: "Invoice"})
+
+            {business.id, old_entry.id, account_mail.id, invoice_mail.id}
+          end)
+        end)
+
+      connection_id =
+        Repo.with_business(business1, fn ->
+          connection =
+            Repo.insert!(%Connection{
+              provider: "google",
+              connected_by_id: user.id,
+              secret: "refresh-token"
+            })
+
+          connection.id
+        end)
+
+      assert {:ok, deleted} = Accounts.delete_user(Scope.for_user(user), valid_user_password())
+      assert deleted.id == user.id
+
+      refute Accounts.get_user(user.id)
+      refute Accounts.get_user_by_session_token(token)
+      refute Repo.exists?(from m in Membership, where: m.user_id == ^user.id)
+      refute Repo.get(Notification, notification.id)
+      refute Repo.get(Invitation, invitation.id)
+      assert Repo.get(Invitation, other_invitation.id)
+
+      assert_receive %Phoenix.Socket.Broadcast{event: "disconnect", topic: ^topic}
+
+      for {business_id, old_id, account_mail_id, invoice_mail_id} <- mail_ids do
+        business = Businesses.get!(business_id)
+
+        Repo.with_business(business, fn ->
+          log =
+            Repo.one(
+              from l in AuditLog,
+                where:
+                  l.action == "member_account_deleted" and
+                    l.resource_id == ^to_string(user.id)
+            )
+
+          assert log
+          assert log.user_id == nil
+          assert log.details["role"] == "staff"
+          refute inspect(log.details) =~ user.email
+
+          old = Repo.get!(AuditLog, old_id)
+          refute inspect(old.details) =~ user.email
+          refute Map.has_key?(old.details, "email")
+          refute Map.has_key?(old.details, "actor")
+          assert old.user_id == nil
+
+          refute Mail.get_delivery(account_mail_id)
+          assert Mail.get_delivery(invoice_mail_id)
+        end)
+      end
+
+      Repo.with_business(business1, fn ->
+        connection = Repo.get!(Connection, connection_id)
+        assert connection.provider == "google"
+        assert connection.connected_by_id == nil
+      end)
+    end
+
+    test "refuses a wrong password without using a recovery code" do
+      _owner = owner_fixture()
+      {user, [code | _]} = two_factor_user()
+
+      assert {:error, :invalid_password} =
+               Accounts.delete_user(Scope.for_user(user), "not my password", totp_code: code)
+
+      assert Accounts.get_user(user.id)
+      reloaded = Accounts.get_user!(user.id)
+      assert TwoFactor.recovery_codes_remaining(reloaded) == 10
+      assert {:ok, _user} = TwoFactor.verify(reloaded, code)
+    end
+
+    test "refuses a wrong 2FA code and accepts a recovery code" do
+      _owner = owner_fixture()
+      {user, [code | _]} = two_factor_user()
+
+      assert {:error, :invalid_two_factor} =
+               Accounts.delete_user(Scope.for_user(user), valid_user_password(),
+                 totp_code: "000000"
+               )
+
+      assert Accounts.get_user(user.id)
+      assert TwoFactor.recovery_codes_remaining(Accounts.get_user!(user.id)) == 10
+
+      assert {:ok, _deleted} =
+               Accounts.delete_user(Scope.for_user(user), valid_user_password(), totp_code: code)
+
+      refute Accounts.get_user(user.id)
+    end
+
+    test "blocks the sole owner of an active or archived business" do
+      business = Businesses.default!()
+      owner = user_fixture() |> set_password()
+      {:ok, _membership} = Accounts.set_role(business, owner, "owner")
+
+      other_owner = user_fixture()
+      {:ok, _membership} = Accounts.set_role(business, other_owner, "owner")
+
+      {:ok, second} = Businesses.create(owner, %{"name" => "Old Firm"})
+      {:ok, _archived} = Businesses.archive(owner, second)
+
+      assert {:error, :sole_owner, [blocking]} =
+               Accounts.delete_user(Scope.for_user(owner), valid_user_password())
+
+      assert blocking.id == second.id
+      assert Accounts.get_user(owner.id)
+      assert Accounts.count_owners(second) == 1
+    end
+
+    test "allows a co-owner to delete when another owner remains" do
+      business = Businesses.default!()
+      owner = user_fixture() |> set_password()
+      {:ok, _membership} = Accounts.set_role(business, owner, "owner")
+
+      other_owner = user_fixture()
+      {:ok, _membership} = Accounts.set_role(business, other_owner, "owner")
+
+      assert {:ok, _deleted} =
+               Accounts.delete_user(Scope.for_user(owner), valid_user_password())
+
+      refute Accounts.get_user(owner.id)
+      assert Accounts.count_owners(business) == 1
+      assert Accounts.get_user(other_owner.id)
+    end
+
+    test "concurrent co-owner deletions leave at least one owner" do
+      business = Businesses.default!()
+      owner1 = user_fixture() |> set_password()
+      owner2 = user_fixture() |> set_password()
+      {:ok, _} = Accounts.set_role(business, owner1, "owner")
+      {:ok, _} = Accounts.set_role(business, owner2, "owner")
+
+      test_pid = self()
+
+      task1 =
+        Task.async(fn ->
+          Ecto.Adapters.SQL.Sandbox.allow(QuantumBilling.Repo, test_pid, self())
+          Accounts.delete_user(Scope.for_user(owner1), valid_user_password())
+        end)
+
+      task2 =
+        Task.async(fn ->
+          Ecto.Adapters.SQL.Sandbox.allow(QuantumBilling.Repo, test_pid, self())
+          Accounts.delete_user(Scope.for_user(owner2), valid_user_password())
+        end)
+
+      results = [Task.await(task1, 5_000), Task.await(task2, 5_000)]
+
+      assert Enum.count(results, &match?({:ok, _}, &1)) == 1
+
+      assert Enum.count(results, &match?({:error, :sole_owner, _}, &1)) == 1
+      assert Accounts.count_owners(business) == 1
     end
   end
 

@@ -81,6 +81,21 @@ defmodule QuantumBilling.Businesses do
     )
   end
 
+  @doc """
+  Businesses (archived ones included) where `user` is the only owner. These
+  block account deletion, since nobody else could run the business.
+  """
+  def sole_owned_businesses(%User{id: user_id}) do
+    Repo.all(
+      from b in Business,
+        join: m in Membership,
+        on: m.business_id == b.id and m.user_id == ^user_id and m.role == "owner",
+        order_by: [asc: b.id],
+        select: b
+    )
+    |> Enum.filter(&(QuantumBilling.Accounts.count_owners(&1) <= 1))
+  end
+
   @doc "The archived businesses `user` owns, most recently archived first."
   def list_archived_owned(%User{id: user_id}) do
     Repo.all(

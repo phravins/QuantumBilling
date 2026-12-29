@@ -9,7 +9,9 @@ defmodule QuantumBillingWeb.UserLive.Settings do
   use QuantumBillingWeb, :live_view
 
   alias QuantumBilling.Accounts
-  alias QuantumBilling.Accounts.TwoFactor
+  alias QuantumBilling.Accounts.{Scope, TwoFactor}
+  alias QuantumBilling.Businesses
+  alias QuantumBilling.Calendars
 
   @tabs [
     {:profile, "Profile", "hero-user", "Name, role and contact"},
@@ -43,6 +45,10 @@ defmodule QuantumBillingWeb.UserLive.Settings do
      |> assign(:trigger_submit, false)
      |> assign(:new_recovery_codes, nil)
      |> assign(:totp_error, nil)
+     |> assign(:owner?, Scope.owner?(socket.assigns.current_scope))
+     |> assign(:blocking_businesses, Businesses.sole_owned_businesses(user))
+     |> assign(:calendar_connections, Calendars.connections_connected_by(user))
+     |> assign(:delete_form, to_form(%{"password" => "", "totp_code" => ""}, as: :delete_account))
      |> assign_forms(user)}
   end
 
@@ -271,6 +277,46 @@ defmodule QuantumBillingWeb.UserLive.Settings do
     {:noreply, assign(socket, :new_recovery_codes, nil)}
   end
 
+  # ── Delete account ──
+
+  def handle_event("delete_account", %{"delete_account" => params}, socket) do
+    password = Map.get(params, "password", "")
+    totp_code = Map.get(params, "totp_code")
+
+    case Accounts.delete_user(socket.assigns.current_scope, password, totp_code: totp_code) do
+      {:ok, _user} ->
+        {:noreply,
+         socket
+         |> put_flash(:info, "Your account has been deleted.")
+         |> push_navigate(to: ~p"/")}
+
+      {:error, :invalid_password} ->
+        {:noreply,
+         put_flash(socket, :error, "That password is not correct. Nothing was deleted.")}
+
+      {:error, :invalid_two_factor} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "That authenticator or recovery code is not valid. Nothing was deleted."
+         )}
+
+      {:error, :sole_owner, businesses} ->
+        {:noreply,
+         socket
+         |> assign(:blocking_businesses, businesses)
+         |> put_flash(
+           :error,
+           "You are the only owner of a business. Add another owner before deleting your account."
+         )}
+
+      {:error, _reason} ->
+        {:noreply,
+         put_flash(socket, :error, "Your account could not be deleted. Nothing was changed.")}
+    end
+  end
+
   # Ten minutes; the sudo_mode?/2 default is twenty.
   defp recently_signed_in?(user), do: Accounts.sudo_mode?(user, -10)
 
@@ -407,6 +453,113 @@ defmodule QuantumBillingWeb.UserLive.Settings do
 
         <div id={"account-panel-#{@tab}"} class="flex min-w-0 flex-col gap-6">
           {render_tab(assigns)}
+
+          <section
+            id="delete-account"
+            class="overflow-hidden rounded-box border border-error/35 bg-base-100"
+          >
+            <header class="border-b border-error/25 bg-error/5 px-5 py-4 sm:px-6">
+              <h2 class="text-sm font-semibold tracking-tight text-error">Delete account</h2>
+              <p class="mt-1 text-sm text-base-content/60">
+                Erase your personal account under Section 12 of the DPDP Act. This cannot be undone.
+              </p>
+            </header>
+
+            <div class="space-y-4 px-5 py-5 sm:px-6">
+              <p class="text-sm text-base-content/70">
+                Deleting your account removes no business records. The business keeps its invoices, clients and other records, and you lose access to it. Download a full export first from
+                <.link :if={@owner?} navigate={~p"/settings/backup"} class="link">
+                  Settings → Backup
+                </.link>
+                <span :if={not @owner?}>Settings → Backup (ask an owner)</span>
+                if you want your own copy.
+              </p>
+
+              <div
+                :if={@blocking_businesses != []}
+                id="delete-account-blocked"
+                class="rounded-field border border-warning/35 bg-warning/8 px-4 py-3 text-sm"
+              >
+                <p class="font-medium">
+                  You are the only owner of these businesses. Add another owner before you can delete your account.
+                </p>
+                <ul class="mt-2 space-y-1.5">
+                  <li
+                    :for={business <- @blocking_businesses}
+                    class="flex flex-wrap items-center gap-2"
+                  >
+                    <span class="font-medium">{business.name}</span>
+                    <.link
+                      :if={@current_scope.business && @current_scope.business.id == business.id}
+                      id={"blocking-business-team-#{business.id}"}
+                      navigate={~p"/settings/team"}
+                      class="link text-xs"
+                    >
+                      Open Team
+                    </.link>
+                    <span
+                      :if={@current_scope.business && @current_scope.business.id != business.id}
+                      class="text-xs text-base-content/60"
+                    >
+                      Switch to this business, then open Settings → Team to add another owner.
+                    </span>
+                  </li>
+                </ul>
+              </div>
+
+              <div
+                :if={@calendar_connections != []}
+                id="delete-account-calendars"
+                class="rounded-field border border-base-300 bg-base-200/40 px-4 py-3 text-sm"
+              >
+                <p class="font-medium">Calendar connections you set up</p>
+                <ul class="mt-1 list-disc space-y-1 pl-5 text-base-content/70">
+                  <li :for={connection <- @calendar_connections}>
+                    {provider_label(connection.provider)} — {connection.business.name}
+                  </li>
+                </ul>
+                <p class="mt-2 text-xs text-base-content/60">
+                  These connections stay with the business. A Google connection keeps using the access you granted. Disconnect it first in Settings → Integrations if you do not want that.
+                </p>
+              </div>
+
+              <p class="text-xs text-base-content/55">
+                API keys you created keep working for the business.
+              </p>
+
+              <.form
+                for={@delete_form}
+                id="delete-account-form"
+                phx-submit="delete_account"
+                class="space-y-3"
+              >
+                <.field
+                  field={@delete_form[:password]}
+                  label="Confirm your password"
+                  type="password"
+                  autocomplete="current-password"
+                  required
+                />
+                <.field
+                  :if={@two_factor_on?}
+                  field={@delete_form[:totp_code]}
+                  label="Authenticator or recovery code"
+                  autocomplete="one-time-code"
+                  required
+                  hint="A 6-digit code from your authenticator app, or one of your recovery codes."
+                />
+                <button
+                  type="submit"
+                  id="delete-account-submit"
+                  phx-disable-with="Deleting…"
+                  data-confirm="Delete your account? You will be signed out and cannot sign back in."
+                  class="inline-flex h-9 items-center gap-2 rounded-field bg-error px-3 text-sm font-medium text-error-content transition-colors hover:bg-error/90"
+                >
+                  <.icon name="hero-trash" class="size-4" /> Delete my account
+                </button>
+              </.form>
+            </div>
+          </section>
         </div>
       </div>
     </Layouts.app>
@@ -834,4 +987,9 @@ defmodule QuantumBillingWeb.UserLive.Settings do
   end
 
   defp initials(_user), do: "--"
+
+  defp provider_label("google"), do: "Google Calendar"
+  defp provider_label("caldav"), do: "CalDAV"
+  defp provider_label("feed"), do: "Calendar feed"
+  defp provider_label(other), do: other
 end

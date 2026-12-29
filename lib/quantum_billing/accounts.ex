@@ -5,10 +5,22 @@ defmodule QuantumBilling.Accounts do
 
   require Logger
 
+  alias QuantumBilling.Audit
+  alias QuantumBilling.Audit.AuditLog
   alias QuantumBilling.Events
+  alias QuantumBilling.Mail.Delivery
   alias QuantumBilling.Repo
 
-  alias QuantumBilling.Accounts.{Invitation, Scope, SignInRequest, User, UserToken, UserNotifier}
+  alias QuantumBilling.Accounts.{
+    Invitation,
+    Scope,
+    SignInRequest,
+    TwoFactor,
+    User,
+    UserToken,
+    UserNotifier
+  }
+
   alias QuantumBilling.Businesses
   alias QuantumBilling.Businesses.{Business, Membership}
   alias QuantumBilling.Calendars
@@ -300,6 +312,175 @@ defmodule QuantumBilling.Accounts do
   end
 
   defp revoke_calendar_grants(error), do: error
+
+  @doc """
+  Deletes `scope.user`'s own account (DPDP right to erasure).
+
+  Checks the password first, then refuses with `{:error, :sole_owner, businesses}`
+  while the user is the only owner of any business, archived ones included, and
+  only then checks the 2FA code, so a rejected attempt never uses up a recovery
+  code. Pass the authenticator or recovery code as `totp_code:` in `opts` when
+  2FA is on.
+
+  In one transaction it locks the owner memberships it checked, writes an audit
+  entry (no email, no `user_id`) in every business the user belonged to, removes
+  their email from audit entries, invitations and account-email deliveries, then
+  deletes the user. Sessions, sign-in records, memberships, notifications and
+  pending sign-in requests go with the row; calendar connections stay with
+  `connected_by_id` cleared, and API keys they created keep working.
+
+  Open sessions are disconnected after the commit.
+  """
+  def delete_user(%Scope{} = scope, password, opts \\ []) do
+    %User{} = user = scope.user
+    totp_code = Keyword.get(opts, :totp_code)
+
+    if User.valid_password?(user, password) do
+      result =
+        Repo.transact(fn ->
+          blocking = lock_and_find_sole_owned(user.id)
+
+          if blocking != [] do
+            Repo.rollback({:sole_owner, blocking})
+          end
+
+          verify_delete_two_factor(user, totp_code)
+
+          tokens = list_user_session_tokens(user)
+          erase_account_data(user)
+
+          case Repo.delete(user) do
+            {:ok, deleted} -> {:ok, {deleted, tokens}}
+            {:error, changeset} -> Repo.rollback(changeset)
+          end
+        end)
+
+      case result do
+        {:ok, {deleted, tokens}} ->
+          QuantumBillingWeb.UserAuth.disconnect_sessions(tokens)
+          {:ok, deleted}
+
+        {:error, {:sole_owner, businesses}} ->
+          {:error, :sole_owner, businesses}
+
+        {:error, :invalid_two_factor} ->
+          {:error, :invalid_two_factor}
+
+        {:error, changeset} ->
+          {:error, changeset}
+      end
+    else
+      {:error, :invalid_password}
+    end
+  end
+
+  # Locks every owner membership of the businesses `user_id` owns, so two
+  # co-owners cannot both delete while each still sees the other. Returns the
+  # businesses where this user is now the only owner.
+  defp lock_and_find_sole_owned(user_id) do
+    owned =
+      Repo.all(
+        from m in Membership,
+          join: b in assoc(m, :business),
+          where: m.user_id == ^user_id and m.role == "owner",
+          order_by: [asc: b.id],
+          select: b
+      )
+
+    if owned != [] do
+      business_ids = Enum.map(owned, & &1.id)
+
+      Repo.all(
+        from m in Membership,
+          where: m.business_id in ^business_ids and m.role == "owner",
+          order_by: [asc: m.business_id, asc: m.id],
+          lock: "FOR UPDATE",
+          select: m.id
+      )
+    end
+
+    Enum.filter(owned, &(count_owners(&1) <= 1))
+  end
+
+  defp verify_delete_two_factor(user, totp_code) do
+    if TwoFactor.enabled?(user) do
+      code = if is_binary(totp_code), do: totp_code, else: ""
+
+      case TwoFactor.verify(user, code) do
+        {:ok, _user} -> :ok
+        {:error, _reason} -> Repo.rollback(:invalid_two_factor)
+      end
+    end
+  end
+
+  defp erase_account_data(%User{} = user) do
+    email = user.email
+    user_id = to_string(user.id)
+
+    memberships =
+      Repo.all(
+        from m in Membership,
+          join: b in assoc(m, :business),
+          where: m.user_id == ^user.id,
+          order_by: [asc: b.id],
+          preload: [business: b]
+      )
+
+    roles = Map.new(memberships, &{&1.business.id, &1.role})
+
+    # Every invitation sent to this address, accepted or still pending.
+    Repo.delete_all(from i in Invitation, where: i.email == ^email)
+
+    Enum.each(Businesses.list_all(), fn business ->
+      Repo.with_business(business, fn ->
+        scrub_audit_logs(user, user_id, email)
+        delete_account_deliveries(email)
+
+        case Map.fetch(roles, business.id) do
+          {:ok, role} -> log_account_deleted(user, role)
+          :error -> :ok
+        end
+      end)
+    end)
+  end
+
+  # The entry is the system's: no actor (the deleted account, or the owner
+  # deleting themselves), so the audit trail keeps no user id or email.
+  defp log_account_deleted(%User{} = user, role) do
+    previous_actor = Audit.actor()
+    Audit.clear_actor()
+
+    try do
+      Audit.log_event(:member_account_deleted, "User", user.id, details: %{"role" => role})
+    after
+      if previous_actor, do: Audit.put_actor(previous_actor), else: Audit.clear_actor()
+    end
+  end
+
+  # Removes the deleted account's identity from team and other audit entries:
+  # no email in label/details, no actor name on their own actions.
+  defp scrub_audit_logs(%User{} = user, user_id, email) do
+    from(l in AuditLog,
+      where:
+        l.user_id == ^user.id or
+          fragment("?->>'email'", l.details) == ^email or
+          fragment("?->>'label'", l.details) == ^email or
+          fragment("?->>'actor'", l.details) == ^email or
+          (l.resource_type == "User" and l.resource_id == ^user_id)
+    )
+    |> Repo.all()
+    |> Enum.each(fn log ->
+      details = Map.drop(log.details, ["email", "label", "actor"])
+
+      Repo.update_all(from(l in AuditLog, where: l.id == ^log.id),
+        set: [details: details, user_id: nil]
+      )
+    end)
+  end
+
+  defp delete_account_deliveries(email) do
+    Repo.delete_all(from d in Delivery, where: d.kind == "account" and d.to_email == ^email)
+  end
 
   @doc "`business`'s pending and recent invitations, newest first."
   def list_invitations(%Business{id: business_id}) do

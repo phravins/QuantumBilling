@@ -264,9 +264,13 @@ defmodule QuantumBillingWeb.PrivacyLive do
 
           <li>
             <strong>After you close your account</strong>
-            — we erase personal data within a reasonable time once its purpose is served, unless
-            a law requires us to keep it longer, in which case we keep only what is required and
-            only for as long as required.
+            — you can delete your own account in Account Settings. We remove your account details,
+            memberships, sessions, sign-in records, notifications and invitations, and erase your
+            email from audit entries and account-email delivery rows. Business records (invoices,
+            clients and the like) stay with the business, with their creator cleared, and audit
+            entries stay without your identity. We erase any other personal data within a
+            reasonable time once its purpose is served, unless a law requires us to keep it longer,
+            in which case we keep only what is required and only for as long as required.
           </li>
         </.legal_list>
 
@@ -319,7 +323,15 @@ defmodule QuantumBillingWeb.PrivacyLive do
         </.legal_list>
 
         <p>
-          To exercise a right, write to <.legal_email id="privacy-rights-email" /> from the email
+          To erase your account yourself, open Account Settings and use <strong>Delete account</strong>.
+          You confirm your password and, when two-factor authentication is on, an authenticator or
+          recovery code. If you are the only owner of a business, archived ones included, deletion
+          is blocked until another owner is added, because the business and its records must stay.
+        </p>
+
+        <p>
+          To exercise any other right, write to <.legal_email id="privacy-rights-email" />
+          from the email
           address on your account. We may need to verify your identity. We acknowledge requests
           within 24 hours and aim to resolve them within 15 days, and in any case within the
           period the DPDP Rules allow.
