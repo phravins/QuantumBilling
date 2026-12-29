@@ -372,6 +372,58 @@ defmodule QuantumBillingWeb.InvoicesLive do
         </:actions>
       </.header>
 
+ fix/accessible-action-menus
+      <div class="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <form
+          id="invoice-search"
+          phx-change="search"
+          phx-submit="search"
+          class="relative w-full sm:max-w-xs"
+        >
+          <.icon
+            name="hero-magnifying-glass"
+            class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-base-content/45"
+          />
+          <input
+            type="text"
+            name="q"
+            value={@search}
+            phx-debounce="300"
+            placeholder="Search invoices..."
+            class={filter_input_class()}
+          />
+        </form>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <.custom_filters
+            id="invoice-custom-filters"
+            definitions={@filter_definitions}
+            filters={@custom_filter}
+          />
+
+          <.action_menu
+            id="invoice-status-filter"
+            label="Filter invoices by status"
+            trigger_class={filter_button_class()}
+            menu_class="w-56"
+          >
+            <:trigger>
+              <.icon name="hero-funnel" class="size-3.5" /> {@status_filter}
+              <.icon name="hero-chevron-down" class="size-3.5" />
+            </:trigger>
+            <li :for={s <- @status_options}>
+              <button
+                type="button"
+                role="menuitem"
+                class="w-full rounded-field px-3 py-2 text-left hover:bg-base-200"
+                phx-click="filter_status"
+                phx-value-status={s}
+              >
+                {s}
+              </button>
+            </li>
+          </.action_menu>
+
       <.view_bar id="invoices-view-bar" name="All Invoices">
         <.view_search id="invoice-search" value={@search} placeholder="Search invoices..." />
 
@@ -385,6 +437,7 @@ defmodule QuantumBillingWeb.InvoicesLive do
           <div tabindex="0" role="button" class={filter_button_class()}>
             <.icon name="hero-funnel" class="size-3.5" /> {@status_filter}
           </div>
+
 
           <ul
             tabindex="0"
@@ -533,6 +586,37 @@ defmodule QuantumBillingWeb.InvoicesLive do
                         <.icon name="hero-eye" class="size-4" />
                       </.link>
 
+ fix/accessible-action-menus
+                      <.action_menu
+                        id={"invoice-row-actions-#{row.id}"}
+                        label="More actions"
+                        trigger_class={row_action_class()}
+                        menu_class="w-48"
+                      >
+                        <:trigger>
+                          <.icon name="hero-ellipsis-vertical" class="size-4" />
+                        </:trigger>
+                        <li>
+                          <.link
+                            role="menuitem"
+                            class="flex w-full items-center gap-2 rounded-field px-3 py-2 hover:bg-base-200"
+                            navigate={~p"/invoices/#{row.id}/edit"}
+                          >
+                            <.icon name="hero-pencil-square" class="size-4" /> Edit
+                          </.link>
+                        </li>
+                        <li>
+                          <%!-- Real navigation: the print view is a plain page. --%>
+                          <.link
+                            role="menuitem"
+                            class="flex w-full items-center gap-2 rounded-field px-3 py-2 hover:bg-base-200"
+                            href={~p"/invoices/#{row.id}/pdf/download"}
+                          >
+                            <.icon name="hero-arrow-down-tray" class="size-4" /> Download as PDF
+                          </.link>
+                        </li>
+                      </.action_menu>
+
                       <.row_menu id={"invoice-menu-#{row.id}"} label="More actions" class="w-48">
                         <li>
                           <.link id={"edit-invoice-#{row.id}"} patch={~p"/invoices/#{row.id}/edit"}>
@@ -547,6 +631,7 @@ defmodule QuantumBillingWeb.InvoicesLive do
                           </.link>
                         </li>
                       </.row_menu>
+
 
                       <button
                         type="button"
