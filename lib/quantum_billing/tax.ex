@@ -151,14 +151,17 @@ defmodule QuantumBilling.Tax do
 
   """
   def percent(rate_bp) when is_integer(rate_bp) do
-    whole = div(rate_bp, 100)
+    sign = if rate_bp < 0, do: "-", else: ""
+    abs_bp = abs(rate_bp)
+    whole = div(abs_bp, 100)
 
-    case rem(rate_bp, 100) do
+    case rem(abs_bp, 100) do
       0 ->
-        Integer.to_string(whole)
+        "#{sign}#{whole}"
 
       fraction ->
-        "#{whole}." <> String.trim_trailing(String.pad_leading("#{fraction}", 2, "0"), "0")
+        "#{sign}#{whole}." <>
+          String.trim_trailing(String.pad_leading("#{fraction}", 2, "0"), "0")
     end
   end
 
