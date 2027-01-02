@@ -79,7 +79,27 @@ defmodule QuantumBilling.MoneyTest do
     test "counts what isn't a quantity as nothing" do
       assert Money.line_amount(nil, 10_000) == 0
       assert Money.line_amount("lots", 10_000) == 0
+      assert Money.line_amount("NaN", 10_000) == 0
+      assert Money.line_amount("Infinity", 10_000) == 0
+      assert Money.line_amount("-inf", 10_000) == 0
+      assert Money.line_amount(Decimal.new("NaN"), 10_000) == 0
+      assert Money.line_amount(Decimal.new("Infinity"), 10_000) == 0
       assert Money.line_amount(2, nil) == 0
+    end
+  end
+
+  describe "quantity/1 and net_of_tax/2 edge cases" do
+    test "rejects non-finite decimals" do
+      assert Money.quantity("NaN") == nil
+      assert Money.quantity("Infinity") == nil
+      assert Money.quantity("-Infinity") == nil
+      assert Money.quantity(Decimal.new("NaN")) == nil
+      assert Money.quantity(Decimal.new("Infinity")) == nil
+    end
+
+    test "net_of_tax/2 returns 0 instead of dividing by zero at -10_000 bp" do
+      assert Money.net_of_tax(10_000, -10_000) == 0
+      assert Money.net_of_tax(10_000, -12_000) == 0
     end
   end
 
