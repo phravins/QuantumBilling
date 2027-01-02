@@ -130,6 +130,15 @@ defmodule QuantumBilling.SpreadsheetTest do
     assert {:error, _} = Spreadsheet.read(path <> ".missing", "clients.csv")
   end
 
+  test "read/2 returns an error tuple instead of raising on a directory" do
+    dir = Path.join(System.tmp_dir!(), "qb-spreadsheet-dir-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf(dir) end)
+
+    assert {:error, "The file could not be read. Try uploading it again."} =
+             Spreadsheet.read(dir, "clients.csv")
+  end
+
   defp xlsx(parts) do
     Map.merge(
       %{

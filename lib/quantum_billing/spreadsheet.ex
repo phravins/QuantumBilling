@@ -30,16 +30,24 @@ defmodule QuantumBilling.Spreadsheet do
   @spec read(Path.t(), String.t()) :: {:ok, table} | {:error, String.t()}
   def read(path, filename) do
     case File.stat(path) do
-      {:ok, %{size: size}} when size > @max_bytes ->
+      {:ok, %{type: :regular, size: size}} when size > @max_bytes ->
         {:error, too_big()}
 
-      {:ok, _stat} ->
-        path |> File.read!() |> parse(filename)
+      {:ok, %{type: :regular}} ->
+        case File.read(path) do
+          {:ok, binary} -> parse(binary, filename)
+          {:error, _reason} -> {:error, unreadable()}
+        end
+
+      {:ok, _non_regular} ->
+        {:error, unreadable()}
 
       {:error, _reason} ->
-        {:error, "The file could not be read. Try uploading it again."}
+        {:error, unreadable()}
     end
   end
+
+  defp unreadable, do: "The file could not be read. Try uploading it again."
 
   @doc "Parses file contents; `filename` picks the format."
   @spec parse(binary, String.t()) :: {:ok, table} | {:error, String.t()}
