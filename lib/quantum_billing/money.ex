@@ -265,8 +265,11 @@ defmodule QuantumBilling.Money do
       10_000
 
   """
-  def net_of_tax(gross, rate_bp) when is_integer(gross) and is_integer(rate_bp),
-    do: round_half_up(gross * 10_000, 10_000 + rate_bp)
+  def net_of_tax(gross, rate_bp)
+      when is_integer(gross) and is_integer(rate_bp) and rate_bp > -10_000,
+      do: round_half_up(gross * 10_000, 10_000 + rate_bp)
+
+  def net_of_tax(_gross, _rate_bp), do: 0
 
   @doc """
   Rounds paise to the nearest whole rupee, half-up: `{rounded, round_off}`.
@@ -308,18 +311,22 @@ defmodule QuantumBilling.Money do
       Decimal.new("2.5")
 
   """
-  def quantity(%Decimal{} = quantity), do: quantity
+  def quantity(%Decimal{} = quantity), do: finite_decimal(quantity)
   def quantity(quantity) when is_integer(quantity), do: Decimal.new(quantity)
   def quantity(quantity) when is_float(quantity), do: Decimal.from_float(quantity)
 
   def quantity(quantity) when is_binary(quantity) do
     case Decimal.parse(String.trim(quantity)) do
-      {decimal, ""} -> decimal
+      {decimal, ""} -> finite_decimal(decimal)
       _not_a_number -> nil
     end
   end
 
   def quantity(_quantity), do: nil
+
+  defp finite_decimal(%Decimal{} = decimal) do
+    if Decimal.nan?(decimal) or Decimal.inf?(decimal), do: nil, else: decimal
+  end
 
   # Integer division rounding half away from zero.
   defp round_half_up(numerator, denominator) when numerator >= 0,
